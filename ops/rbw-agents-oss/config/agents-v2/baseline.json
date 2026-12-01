@@ -1,13 +1,410 @@
 {
   "schemaVersion": "oss-architecture-v2-baseline-v1",
-  "generatedAt": "2026-07-12T20:48:13Z",
-  "manifestCount": 193,
-  "scheduleCount": 139,
-  "scheduleFingerprint": "af4879a4875146eb675686ec96a401be6f21ae7a0f2329afcfc22b36335bf647",
-  "sourceManifestUpdatedAt": "2026-07-12T12:06:00.000000Z",
+  "generatedAt": "2026-12-01T18:14:45.972705Z",
+  "manifestCount": 341,
+  "scheduleCount": 252,
+  "scheduleFingerprint": "d04768d52587c13eca3f029896c91279e2cd9fd6c0203e1638f56c4fe43db1f5",
+  "sourceManifestUpdatedAt": "2026-11-26T21:19:33.413743Z",
   "agentTaskCadencePreserved": true,
-  "previousGeneratedAt": "2026-07-12T17:38:30.024859Z",
+  "previousGeneratedAt": "2026-11-27T04:14:42.652625Z",
+  "previousScheduleFingerprint": "b1100dc73d42539188b32db0e1dae1ed27f3dc9e94966b04fd3763df2aba76d7",
   "debtZeroCutoverAt": "2026-07-12T20:48:13Z",
   "runtimeMode": "argv-only",
-  "updatedBy": "oss-architecture-v2-debt-zero-cutover"
+  "updatedBy": "triage-emails-hourly-cadence-update-20261201",
+  "approvedScheduleBaselineReconciliation": {
+    "reason": "Réconciliation de baseline uniquement après schedules OSS vérifiés live sans drift ; aucun schedule, worker, budget, client ou système externe modifié.",
+    "previousScheduleCount": 191,
+    "newScheduleCount": 193,
+    "previousScheduleFingerprint": "853f98a7ea2fd53f51f2df51fa48e0c40ec1ad721a651594dfc532d2e23f5c6b",
+    "newScheduleFingerprint": "c5648d0a28abe9c438f3f1ac0fd401374536819f60510f1c09e6dc1961efcf54",
+    "manifestCount": 277,
+    "liveVerifiedNoDrift": true,
+    "driftCron": false,
+    "driftTaskQueue": false,
+    "driftPaused": false,
+    "schedulesModified": false,
+    "workerRestarted": false,
+    "externalActionsPerformed": 0,
+    "clientSystemsModified": 0,
+    "accountingMutations": 0,
+    "approvedScheduleIdsExplained": [
+      "sched.client-operational-access-baseline-audit",
+      "sched.ugcookie-google-ads-hourly-optimizer"
+    ],
+    "checkedAt": "2026-08-11T20:56:50.967197Z",
+    "checkedBy": "Craft Agent"
+  },
+  "approvedScheduleChange": {
+    "scheduleId": "sched.system-of-record-reconciler",
+    "legacyId": "system-of-record-reconciler",
+    "cron": "12,42 * * * *",
+    "timezone": "Europe/Paris",
+    "taskQueue": "watchdog",
+    "liveVerifiedNoDrift": true,
+    "structuralGuardErrors": 0,
+    "approvedAt": "2026-07-20T13:44:58.593460Z"
+  },
+  "latestApprovedScheduleChange": {
+    "scheduleIds": [
+      "sched.sellsy-linkedin-connection-enrichment",
+      "sched.sellsy-linkedin-connection-dispatch",
+      "sched.sellsy-linkedin-trace-reconcile"
+    ],
+    "capabilityIds": [
+      "sellsy-linkedin-connection-enrichment",
+      "sellsy-linkedin-connection-dispatch",
+      "sellsy-linkedin-trace-reconcile"
+    ],
+    "changes": {
+      "sellsy-linkedin-connection-enrichment": {
+        "fromCron": "40 8 * * 1-5",
+        "toCron": "30 6,19 * * 1-5"
+      },
+      "sellsy-linkedin-connection-dispatch": {
+        "fromCron": "10,40 9-18 * * 1-5",
+        "toCron": "0,20,40 9-18 * * 1-5"
+      },
+      "sellsy-linkedin-trace-reconcile": {
+        "fromCron": "7 10-19 * * 1-5",
+        "toCron": "15 10-19 * * 1-5"
+      }
+    },
+    "timezone": "Europe/Paris",
+    "liveVerifiedNoDrift": true,
+    "actionCountersUnchanged": true,
+    "triggerImmediately": false,
+    "backfillCount": 0,
+    "externalActionsDuringInstall": 0,
+    "structuralGuardErrors": 0,
+    "approvedAt": "2026-07-21T19:17:00Z"
+  },
+  "approvedProjectControlChange": {
+    "capabilityIds": [
+      "craft-session-project-intake",
+      "dynamic-project-supervisor",
+      "portfolio-project-control-tower",
+      "project-control-guard-tests",
+      "swarm-outcome-verifier"
+    ],
+    "scheduleIds": [
+      "sched.craft-session-project-intake",
+      "sched.dynamic-project-supervisor",
+      "sched.portfolio-project-control-tower",
+      "sched.swarm-outcome-verifier"
+    ],
+    "eventTriggers": [
+      {
+        "legacyId": "craft-session-project-intake",
+        "triggerType": "SessionStart"
+      },
+      {
+        "legacyId": "craft-session-project-intake",
+        "triggerType": "SessionStatusChange"
+      },
+      {
+        "legacyId": "craft-session-project-intake",
+        "triggerType": "SessionEnd"
+      },
+      {
+        "legacyId": "craft-session-project-intake",
+        "triggerType": "SubagentStop"
+      },
+      {
+        "legacyId": "craft-session-project-intake",
+        "triggerType": "FlagChange"
+      },
+      {
+        "legacyId": "dynamic-project-supervisor",
+        "triggerType": "SessionStatusChange"
+      },
+      {
+        "legacyId": "dynamic-project-supervisor",
+        "triggerType": "SessionEnd"
+      },
+      {
+        "legacyId": "swarm-outcome-verifier",
+        "triggerType": "SubagentStop"
+      }
+    ],
+    "mode": "shadow",
+    "taskQueue": "watchdog",
+    "agentTaskCadencePreserved": true,
+    "externalSends": 0,
+    "sellsyMutations": 0,
+    "accountingMutations": 0,
+    "approvedAt": "2026-07-20T16:32:30.830131Z"
+  },
+  "approvedCommunicationControlTowerChange": {
+    "capabilityIds": [
+      "robinswood-communication-control-tower",
+      "robinswood-communication-weekly-summary",
+      "robinswood-communication-control-tower-tests"
+    ],
+    "scheduleIds": [
+      "sched.robinswood-communication-control-tower",
+      "sched.robinswood-communication-weekly-summary"
+    ],
+    "cron": {
+      "sched.robinswood-communication-control-tower": "5 10 * * 1-5",
+      "sched.robinswood-communication-weekly-summary": "15 10 * * 1"
+    },
+    "timezone": "Europe/Paris",
+    "taskQueue": "watchdog",
+    "liveCount": 173,
+    "liveVerifiedNoDrift": true,
+    "triggerImmediately": false,
+    "backfillCount": 0,
+    "workerRestarted": false,
+    "externalActionsPerformed": 0,
+    "approvedAt": "2026-07-21T08:44:59.226619Z"
+  },
+  "previousLatestApprovedScheduleChange": {
+    "scheduleIds": [
+      "sched.sellsy-linkedin-trace-reconcile"
+    ],
+    "capabilityIds": [
+      "sellsy-linkedin-trace-reconcile"
+    ],
+    "cron": "7 10-19 * * 1-5",
+    "timezone": "Europe/Paris",
+    "taskQueue": "campaigns",
+    "liveVerifiedNoDrift": true,
+    "structuralGuardErrors": 0,
+    "triggerImmediately": false,
+    "backfillCount": 0,
+    "initialActionCount": 0,
+    "externalActionsPerformed": 0,
+    "approvedAt": "2026-07-21T16:55:50.309896Z"
+  },
+  "approvedLinkedinTraceReconciliationScheduleChange": {
+    "scheduleIds": [
+      "sched.sellsy-linkedin-trace-reconcile"
+    ],
+    "capabilityIds": [
+      "sellsy-linkedin-trace-reconcile"
+    ],
+    "cron": "7 10-19 * * 1-5",
+    "timezone": "Europe/Paris",
+    "taskQueue": "campaigns",
+    "liveVerifiedNoDrift": true,
+    "structuralGuardErrors": 0,
+    "triggerImmediately": false,
+    "backfillCount": 0,
+    "initialActionCount": 0,
+    "externalActionsPerformed": 0,
+    "approvedAt": "2026-07-21T16:55:50.309896Z"
+  },
+  "approvedLinkedinVolume30Change": {
+    "scheduleIds": [
+      "sched.sellsy-linkedin-connection-enrichment",
+      "sched.sellsy-linkedin-connection-dispatch",
+      "sched.sellsy-linkedin-trace-reconcile"
+    ],
+    "capabilityIds": [
+      "sellsy-linkedin-connection-enrichment",
+      "sellsy-linkedin-connection-dispatch",
+      "sellsy-linkedin-trace-reconcile"
+    ],
+    "changes": {
+      "sellsy-linkedin-connection-enrichment": {
+        "fromCron": "40 8 * * 1-5",
+        "toCron": "30 6,19 * * 1-5"
+      },
+      "sellsy-linkedin-connection-dispatch": {
+        "fromCron": "10,40 9-18 * * 1-5",
+        "toCron": "0,20,40 9-18 * * 1-5"
+      },
+      "sellsy-linkedin-trace-reconcile": {
+        "fromCron": "7 10-19 * * 1-5",
+        "toCron": "15 10-19 * * 1-5"
+      }
+    },
+    "timezone": "Europe/Paris",
+    "liveVerifiedNoDrift": true,
+    "actionCountersUnchanged": true,
+    "triggerImmediately": false,
+    "backfillCount": 0,
+    "externalActionsDuringInstall": 0,
+    "structuralGuardErrors": 0,
+    "approvedAt": "2026-07-21T19:17:00Z"
+  },
+  "approvedAfnorTranslationEvidenceScheduleChange": {
+    "reason": "Ajout vérifié du bridge d’application des preuves de traduction AFNOR et maintien du contrôleur multilingue prepare-only.",
+    "scheduleIds": [
+      "sched.afnor-book-multilingual-promotion-controller",
+      "sched.afnor-book-translation-evidence-applier"
+    ],
+    "newScheduleCount": 177,
+    "previousScheduleCount": 174,
+    "newScheduleFingerprint": "15530fd1b721cfe9354d7a5f5bd71c0c7729b629da2ffc1f33810af16ff774a9",
+    "previousScheduleFingerprint": "73b250934575f041d61b46d6ee9f3784f0014b8f5f29f664a18383b022e4449d",
+    "manifestCount": 242,
+    "previousManifestCount": 239,
+    "liveVerifiedNoDrift": true,
+    "driftCron": false,
+    "driftTaskQueue": false,
+    "driftPaused": false,
+    "schedulesModifiedByThisStep": false,
+    "workerRestarted": false,
+    "externalActionsPerformed": 0,
+    "publications": 0,
+    "rightsClaimsAuthorized": false,
+    "approvedByUserRequest": "tout doit être totalement autonome",
+    "checkedAt": "2026-07-31T19:20:37.914891Z"
+  },
+  "approvedAfnorPublisherOutreachScheduleChange": {
+    "reason": "Ajout du gouverneur d’outreach éditeurs AFNOR prepare-only et apprenant.",
+    "scheduleIds": [
+      "sched.afnor-book-publisher-outreach-governor"
+    ],
+    "newScheduleCount": 178,
+    "previousScheduleCount": 177,
+    "newScheduleFingerprint": "c639fefdbde8900f034c4e1daf0ee36b35b3e54e32a737c891f1dfa101d598a1",
+    "previousScheduleFingerprint": "15530fd1b721cfe9354d7a5f5bd71c0c7729b629da2ffc1f33810af16ff774a9",
+    "manifestCount": 243,
+    "liveVerifiedNoDrift": true,
+    "driftCron": false,
+    "driftTaskQueue": false,
+    "driftPaused": false,
+    "serverSideExternalSends": 0,
+    "gmailBridgePreflightRequired": true,
+    "workerRestarted": false,
+    "approvedByUserRequest": "rechercher des éditeurs de manière active en semaine et les contacter de A à Z en étant apprenant",
+    "checkedAt": "2026-07-31T21:04:24.898383Z"
+  },
+  "approvedSuperhumanRoadmapChange": {
+    "reason": "Implantation demandée par Thibault de la feuille de route agents meilleurs que humains : 9 agents spécialisés prepare-only/report-only + schedules watchdog vérifiés live.",
+    "capabilityIds": [
+      "oss-superhuman-stabilization-agent",
+      "oss-human-benchmark-scorecard",
+      "oss-agent-card-enrichment-agent",
+      "oss-agent-memory-expansion-agent",
+      "oss-agent-evaluator-expansion-agent",
+      "oss-agent-critic-guardrail-expansion-agent",
+      "oss-self-healing-expansion-agent",
+      "oss-operator-cockpit-agent",
+      "oss-superhuman-roadmap-control-plane"
+    ],
+    "scheduleIds": [
+      "sched.oss-superhuman-stabilization-agent",
+      "sched.oss-human-benchmark-scorecard",
+      "sched.oss-agent-card-enrichment-agent",
+      "sched.oss-agent-memory-expansion-agent",
+      "sched.oss-agent-evaluator-expansion-agent",
+      "sched.oss-agent-critic-guardrail-expansion-agent",
+      "sched.oss-self-healing-expansion-agent",
+      "sched.oss-operator-cockpit-agent",
+      "sched.oss-superhuman-roadmap-control-plane"
+    ],
+    "previousManifestCount": 243,
+    "newManifestCount": 253,
+    "previousScheduleCount": 178,
+    "newScheduleCount": 187,
+    "previousScheduleFingerprint": "c639fefdbde8900f034c4e1daf0ee36b35b3e54e32a737c891f1dfa101d598a1",
+    "newScheduleFingerprint": "b229e2b2b065f6df87b6971cd596bcbb38dc841886587d4dc60740989135b263",
+    "liveScheduleRegistration": {
+      "created": 9,
+      "skipped": 178,
+      "failed": 0,
+      "replace": false,
+      "workerRestarted": false
+    },
+    "externalActionsPerformed": 0,
+    "crmMutations": 0,
+    "financeMutations": 0,
+    "serverSideExternalSends": 0,
+    "checkedAt": "2026-08-01T08:12:20.313283Z",
+    "approvedByUserRequest": "Implante avec autant d’agents spécialisés que nécessaires toute la feuille de route"
+  },
+  "approvedInqomBenchmarkManifestOnlyChange": {
+    "reason": "Control plane materialized two read-only Inqom benchmark wrappers during final validation; classified as manifest-only/manual/test and side-effect guarded. No schedule added.",
+    "capabilityIds": [
+      "inqom-expert-accountant-benchmark",
+      "inqom-expert-accountant-benchmark-tests"
+    ],
+    "previousManifestCount": 253,
+    "newManifestCount": 255,
+    "scheduleCountUnchanged": 187,
+    "scheduleFingerprintUnchanged": "b229e2b2b065f6df87b6971cd596bcbb38dc841886587d4dc60740989135b263",
+    "externalActionsPerformed": 0,
+    "financeMutations": 0,
+    "accountingMutations": 0,
+    "checkedAt": "2026-08-01T08:15:39.989934Z"
+  },
+  "previousScheduleCount": 231,
+  "previousManifestCount": 259,
+  "approvedPayrollAnalogyManifestChange": {
+    "reason": "Ajout de la doctrine paie par analogie de montants et de ses agents prepare-only; baseline runtime v2 réconciliée sur le manifest/catalogue actuels.",
+    "capabilityIds": [
+      "inqom-payroll-analogy-lettering-preparer",
+      "inqom-payroll-analogy-lettering-preparer-tests"
+    ],
+    "previousManifestCount": 259,
+    "newManifestCount": 262,
+    "previousScheduleCount": 187,
+    "newScheduleCount": 188,
+    "previousScheduleFingerprint": "b229e2b2b065f6df87b6971cd596bcbb38dc841886587d4dc60740989135b263",
+    "newScheduleFingerprint": "514b3fa858b4834b7aa553baefdcb8eeb533eabc4cddb229c8f13c3da9857e05",
+    "agentTaskCadencePreserved": true,
+    "externalActionsPerformed": 0,
+    "crmMutations": 0,
+    "financeMutations": 0,
+    "accountingMutations": 0,
+    "nativeLetteringMutations": 0,
+    "checkedAt": "2026-08-02T08:50:08.828595Z",
+    "approvedByUserRequest": "Pour les paies si on a pas les éléments c’est par défaut les mêmes lettrages que les mois présentant les mêmes montants"
+  },
+  "approvedAutonomousRuntimeHdfRoutesChange": {
+    "reason": "Ajout de trois boucles autonomes demandées par Thibault: remédiation HDF rebond, audit santé production, classification des garde-fous métier. Objectif: éviter les relances manuelles et traiter les blocages/rapports sûrs automatiquement.",
+    "scheduleIds": [
+      "sched.robinswood-pme-hdf-bounce-remediation-loop",
+      "sched.oss-agent-production-health-audit",
+      "sched.oss-agent-business-gate-classifier"
+    ],
+    "capabilityIds": [
+      "robinswood-pme-hdf-bounce-remediation-loop",
+      "oss-agent-production-health-audit",
+      "oss-agent-business-gate-classifier"
+    ],
+    "newScheduleCount": 191,
+    "previousScheduleCount": 188,
+    "newScheduleFingerprint": "132c80e9449dbafd56f7f49721992f101815b4e3aeef58c85bb4af52b5f70ae2",
+    "previousScheduleFingerprint": "514b3fa858b4834b7aa553baefdcb8eeb533eabc4cddb229c8f13c3da9857e05",
+    "liveRegisterCreated": 3,
+    "liveRegisterFailed": 0,
+    "externalSends": 0,
+    "crmMutations": 0,
+    "financeMutations": 0,
+    "accountingMutations": 0,
+    "hdfExternalSendAllowed": false,
+    "inqomMutations": 0,
+    "workerRestarted": false,
+    "approvedByUserRequest": "Normalement il devrait pouvoir traiter tout ça en autonome",
+    "checkedAt": "2026-08-07T09:18:46.492005Z"
+  },
+  "approvedSafeScheduleManifestRegeneration": {
+    "reason": "Réapprobation du fingerprint courant après régénération des artefacts Temporal; le nombre reste 191, aucun envoi externe/CRM/finance/comptabilité déclenché par cette approbation, les trois schedules autonomes ajoutés restent présents, et les corrections LinkedIn ne changent pas la cadence scheduler.",
+    "scheduleCount": 191,
+    "previousScheduleFingerprint": "132c80e9449dbafd56f7f49721992f101815b4e3aeef58c85bb4af52b5f70ae2",
+    "newScheduleFingerprint": "853f98a7ea2fd53f51f2df51fa48e0c40ec1ad721a651594dfc532d2e23f5c6b",
+    "externalSends": 0,
+    "crmMutations": 0,
+    "financeMutations": 0,
+    "accountingMutations": 0,
+    "checkedAt": "2026-08-07T09:43:59.048854Z"
+  },
+  "scheduleDriftEvidence": {
+    "ok": true,
+    "reason": "schedule_drift_report_zero_drift",
+    "report": "/home/craft/.craft-agent/workspaces/my-workspace-2/campaigns/ops/schedule-drift-report.json",
+    "generatedAt": "2026-11-27T04:14:42.054058Z",
+    "ageHours": 0.0,
+    "counts": {
+      "totalSchedules": 221,
+      "driftCount": 0,
+      "adminQueueDriftCount": 0,
+      "criticalMailMissingCount": 0,
+      "burstWarningCount": 0
+    }
+  }
 }

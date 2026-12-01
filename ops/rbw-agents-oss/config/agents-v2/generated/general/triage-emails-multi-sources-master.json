@@ -5,8 +5,10 @@
   "lane": "general",
   "owner": "ops",
   "runtime_version": "v2",
-  "risk_class": "unclassified",
-  "side_effects": [],
+  "risk_class": "outbound_prepare_only_no_send",
+  "side_effects": [
+    "operator_authorized_supplier_invoice_address_reply_exact_recipient_no_attachments"
+  ],
   "execution": {
     "backend": "argv",
     "timeout_seconds": 300,
@@ -38,7 +40,7 @@
       "schedule_id": "sched.triage-emails-multi-sources-master",
       "workflow_id": "rbw.triage-emails-multi-sources-master",
       "task_queue": "campaigns",
-      "cron": "5 9,14,19 * * 1-5",
+      "cron": "5 8-20 * * 1-5",
       "timezone": "Europe/Paris",
       "enabled": true
     }
@@ -64,6 +66,6 @@
     "mapping": "/srv/rbw-agents-oss/config/automation-mapping.json",
     "schedules": "/srv/rbw-agents-oss/config/temporal/schedules.json",
     "sideEffectsPolicy": "/srv/rbw-agents-oss/config/registry/side-effects-policy.json",
-    "manifestUpdatedAt": "2026-07-12T21:02:50.005345Z"
+    "manifestUpdatedAt": "2026-11-26T21:19:33.413743Z"
   }
 }
