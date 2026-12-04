@@ -29,12 +29,18 @@
       "/home/ubuntu/.cache/rulebook-quality/bun-v1.4.4/bun",
       "/opt/ia-webdev/rulebook-ai/scripts/bmad/rbw.mts",
       "check-dev",
-      "/srv/workspace/robinswood-agents"
+      "/srv/workspace/robinswood-agents",
+      "--all"
     ],
     "tests": [
       "rtk",
       "/home/ubuntu/.cache/rulebook-quality/bun-v1.4.4/bun",
       "test"
+    ],
+    "dependencies": [
+      "rtk",
+      "/home/ubuntu/.cache/rulebook-quality/bun-v1.4.4/bun",
+      "/opt/ia-webdev/rulebook-ai/tooling/quality-controller/bun/src/bun-dependency-audit.mts"
     ]
   },
   "rules": {},
