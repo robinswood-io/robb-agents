@@ -1,0 +1,42 @@
+name: Quality Gate (Bun)
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Install frozen Bun dependencies
+        if: hashFiles('bun.lock') != ''
+        run: bun install --frozen-lockfile --backend=copyfile
+      - name: Run canonical commands from bmad/quality-policy.json
+        run: |
+          bun -e '
+            import { readFileSync } from "node:fs";
+            import { spawnSync } from "node:child_process";
+            const policy = JSON.parse(readFileSync("bmad/quality-policy.json", "utf8"));
+            for (const step of ["environment", "dependencies", "typecheck", "lint", "tests"]) {
+              const raw = policy.commands?.[step];
+              if (!Array.isArray(raw) || raw.length === 0) throw new Error("missing_command:" + step);
+              const argv = raw[0] === "rtk" ? raw.slice(1) : raw;
+              console.log("::group::" + step + " (" + argv.join(" ") + ")");
+              const res = spawnSync(argv[0], argv.slice(1), { stdio: "inherit" });
+              console.log("::endgroup::");
+              if ((res.status ?? 1) !== 0) process.exit(res.status ?? 1);
+            }
+          '

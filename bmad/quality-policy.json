@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "environment_reference": "bmad/PROJECT-POLICY.md",
-  "max_lines": 500,
+  "max_lines": 800,
   "languages": [
     "css",
     "javascript",
@@ -14,37 +14,42 @@
   "commands": {
     "environment": [
       "rtk",
-      "/home/ubuntu/.cache/rulebook-quality/bun-v1.4.4/bun",
+      "bun",
       "--version"
-    ],
-    "typecheck": [
-      "rtk",
-      "/home/ubuntu/.cache/rulebook-quality/bun-v1.4.4/bun",
-      "x",
-      "tsc",
-      "--noEmit"
-    ],
-    "lint": [
-      "rtk",
-      "/home/ubuntu/.cache/rulebook-quality/bun-v1.4.4/bun",
-      "/opt/ia-webdev/rulebook-ai/scripts/bmad/rbw.mts",
-      "check-dev",
-      "/srv/workspace/robinswood-agents",
-      "--all"
-    ],
-    "tests": [
-      "rtk",
-      "/home/ubuntu/.cache/rulebook-quality/bun-v1.4.4/bun",
-      "test"
     ],
     "dependencies": [
       "rtk",
-      "/home/ubuntu/.cache/rulebook-quality/bun-v1.4.4/bun",
-      "/opt/ia-webdev/rulebook-ai/tooling/quality-controller/bun/src/bun-dependency-audit.mts"
+      "bun",
+      "audit",
+      "--audit-level=high"
+    ],
+    "typecheck": [
+      "rtk",
+      "bun",
+      "run",
+      "typecheck"
+    ],
+    "lint": [
+      "rtk",
+      "bun",
+      "x",
+      "oxlint",
+      "--type-aware",
+      "--type-check",
+      "--deny-warnings",
+      "--max-warnings",
+      "0",
+      "."
+    ],
+    "tests": [
+      "rtk",
+      "bun",
+      "test"
     ]
   },
   "rules": {},
   "typescript_configs": [
     "tsconfig.json"
-  ]
+  ],
+  "typescript_linter": "oxlint"
 }
