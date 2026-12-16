@@ -2,7 +2,7 @@ name: Quality Gate (Bun)
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, robinswood/main]
   pull_request:
 
 permissions:

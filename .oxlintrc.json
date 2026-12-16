@@ -1,0 +1,32 @@
+{
+  "plugins": [
+    "typescript"
+  ],
+  "ignorePatterns": [
+    "**/dist/**",
+    "**/release/**",
+    "**/build/**",
+    "**/coverage/**",
+    "**/node_modules/**",
+    "**/bmad/initiatives/**",
+    "apps/online-docs/**",
+    "apps/electron/resources/bridge-mcp-server/**",
+    "apps/electron/src/main/__tests__/fixtures/**",
+    "docs/**",
+    "audit/**"
+  ],
+  "options": {
+    "typeAware": true,
+    "typeCheck": true,
+    "maxWarnings": 0
+  },
+  "rules": {
+    "typescript/no-explicit-any": "error",
+    "typescript/no-unsafe-assignment": "error",
+    "typescript/no-unsafe-argument": "error",
+    "typescript/no-unsafe-call": "error",
+    "typescript/no-unsafe-member-access": "error",
+    "typescript/no-unsafe-return": "error",
+    "typescript/ban-ts-comment": "error"
+  }
+}
