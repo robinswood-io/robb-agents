@@ -50,5 +50,8 @@
     "schedules": "/srv/rbw-agents-oss/config/temporal/schedules.json",
     "sideEffectsPolicy": "/srv/rbw-agents-oss/config/registry/side-effects-policy.json",
     "manifestUpdatedAt": "2026-07-12T21:02:50.005345Z"
-  }
+  },
+  "status": "retired",
+  "supersededBy": "orion-accounting-5-agents",
+  "retiredAt": "2026-12-22"
 }
