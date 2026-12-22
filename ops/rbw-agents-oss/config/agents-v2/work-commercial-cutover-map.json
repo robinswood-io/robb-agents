@@ -1,0 +1,215 @@
+{
+  "schema_version": "work-commercial-cutover-map-v1",
+  "generated_at": "2026-12-22",
+  "target_api_base": "https://work.rbw.ovh/api/v1",
+  "total_legacy_agents": 23,
+  "agents": [
+    {
+      "legacy_agent_id": "rubypayeur-recouvrement-auth-check",
+      "lane": "finance_inqom",
+      "legacy_script": "rubypayeur_recouvrement_queue.py",
+      "replacement_target": "work_cash_collection_board.py --mode rubypayeur-scan",
+      "work_api_endpoints": ["/collections/cutover/readiness", "/collections/recovery-cases"],
+      "cutover_wave": "wave1_finance",
+      "temporal_schedule_action": "disable_legacy"
+    },
+    {
+      "legacy_agent_id": "rubypayeur-recouvrement-candidate-scan",
+      "lane": "finance_inqom",
+      "legacy_script": "rubypayeur_recouvrement_queue.py",
+      "replacement_target": "work_cash_collection_board.py --mode rubypayeur-scan",
+      "work_api_endpoints": ["/collections/dunning/queue", "/collections/recovery-cases"],
+      "cutover_wave": "wave1_finance",
+      "temporal_schedule_action": "swap_argv"
+    },
+    {
+      "legacy_agent_id": "rubypayeur-recouvrement-queue",
+      "lane": "finance_inqom",
+      "legacy_script": "rubypayeur_recouvrement_queue.py",
+      "replacement_target": "work_cash_collection_board.py --mode rubypayeur-scan",
+      "work_api_endpoints": ["/collections/dunning/queue", "/collections/invoices/:id/escalate-rubypayeur"],
+      "cutover_wave": "wave1_finance",
+      "temporal_schedule_action": "swap_argv"
+    },
+    {
+      "legacy_agent_id": "sellsy-cash-collection-board-tests",
+      "lane": "finance_inqom",
+      "legacy_script": "sellsy_cash_collection_board_tests.py",
+      "replacement_target": "retire_sellsy_only_test",
+      "work_api_endpoints": [],
+      "cutover_wave": "wave1_finance",
+      "temporal_schedule_action": "disable_legacy"
+    },
+    {
+      "legacy_agent_id": "sellsy-cash-collection-board",
+      "lane": "finance_inqom",
+      "legacy_script": "sellsy_cash_collection_board.py",
+      "replacement_target": "work_cash_collection_board.py --mode board",
+      "work_api_endpoints": ["/invoicing/metrics", "/invoicing/invoices", "/collections/dunning/queue", "/collections/recovery-cases"],
+      "cutover_wave": "wave1_finance",
+      "temporal_schedule_action": "swap_argv"
+    },
+    {
+      "legacy_agent_id": "ao-sellsy-review-watch",
+      "lane": "revenue_ops",
+      "legacy_script": "ao_sellsy_review_watch_real.py",
+      "replacement_target": "work_gtm_crm_intake.py pipeline-board",
+      "work_api_endpoints": ["/crm/opportunities/pipeline", "/crm/activities"],
+      "cutover_wave": "wave2_gtm",
+      "temporal_schedule_action": "swap_argv"
+    },
+    {
+      "legacy_agent_id": "campaign-history-sellsy-company-sync",
+      "lane": "revenue_ops",
+      "legacy_script": "campaign_history_sellsy_company_sync.py",
+      "replacement_target": "work_gtm_crm_intake.py intake-prospect",
+      "work_api_endpoints": ["/crm/companies", "/crm/activities"],
+      "cutover_wave": "wave2_gtm",
+      "temporal_schedule_action": "swap_argv"
+    },
+    {
+      "legacy_agent_id": "inbound-email-sellsy-task-sync",
+      "lane": "revenue_ops",
+      "legacy_script": "",
+      "replacement_target": "work_gtm_crm_intake.py intake-prospect",
+      "work_api_endpoints": ["/crm/companies", "/crm/companies/:id/contacts", "/crm/activities"],
+      "cutover_wave": "wave2_gtm",
+      "temporal_schedule_action": "swap_argv"
+    },
+    {
+      "legacy_agent_id": "prospect-research-sellsy-intake",
+      "lane": "revenue_ops",
+      "legacy_script": "prospect_research_sellsy_intake.py",
+      "replacement_target": "work_gtm_crm_intake.py intake-prospect",
+      "work_api_endpoints": ["/crm/sirene/lookup", "/crm/companies", "/crm/companies/:id/contacts", "/crm/activities"],
+      "cutover_wave": "wave2_gtm",
+      "temporal_schedule_action": "swap_argv"
+    },
+    {
+      "legacy_agent_id": "robinswood-pme-hdf-sellsy-crm-sync",
+      "lane": "revenue_ops",
+      "legacy_script": "robinswood_pme_hdf_sellsy_crm_sync.py",
+      "replacement_target": "work_gtm_crm_intake.py intake-prospect",
+      "work_api_endpoints": ["/crm/companies", "/crm/companies/:id/contacts", "/crm/activities"],
+      "cutover_wave": "wave2_gtm",
+      "temporal_schedule_action": "swap_argv"
+    },
+    {
+      "legacy_agent_id": "sellsy-business-kpi-export",
+      "lane": "revenue_ops",
+      "legacy_script": "",
+      "replacement_target": "work_gtm_crm_intake.py pipeline-board",
+      "work_api_endpoints": ["/crm/metrics", "/crm/opportunities/pipeline", "/invoicing/metrics"],
+      "cutover_wave": "wave2_gtm",
+      "temporal_schedule_action": "swap_argv"
+    },
+    {
+      "legacy_agent_id": "sellsy-linkedin-connection-dispatch",
+      "lane": "revenue_ops",
+      "legacy_script": "sellsy_linkedin_connection_requests.py",
+      "replacement_target": "work_gtm_crm_intake.py intake-prospect",
+      "work_api_endpoints": ["/crm/companies", "/crm/activities"],
+      "cutover_wave": "wave2_gtm",
+      "temporal_schedule_action": "disable_legacy"
+    },
+    {
+      "legacy_agent_id": "sellsy-linkedin-connection-enrichment",
+      "lane": "revenue_ops",
+      "legacy_script": "sellsy_linkedin_connection_requests.py",
+      "replacement_target": "work_gtm_crm_intake.py intake-prospect",
+      "work_api_endpoints": ["/crm/sirene/lookup", "/crm/companies"],
+      "cutover_wave": "wave2_gtm",
+      "temporal_schedule_action": "disable_legacy"
+    },
+    {
+      "legacy_agent_id": "sellsy-linkedin-connection-tests",
+      "lane": "revenue_ops",
+      "legacy_script": "sellsy_linkedin_connection_requests.py",
+      "replacement_target": "retire_sellsy_only_test",
+      "work_api_endpoints": [],
+      "cutover_wave": "wave2_gtm",
+      "temporal_schedule_action": "disable_legacy"
+    },
+    {
+      "legacy_agent_id": "sellsy-pipeline-hygiene-board-tests",
+      "lane": "revenue_ops",
+      "legacy_script": "sellsy_pipeline_hygiene_board_tests.py",
+      "replacement_target": "retire_sellsy_only_test",
+      "work_api_endpoints": [],
+      "cutover_wave": "wave2_gtm",
+      "temporal_schedule_action": "disable_legacy"
+    },
+    {
+      "legacy_agent_id": "sellsy-pipeline-hygiene-board",
+      "lane": "revenue_ops",
+      "legacy_script": "sellsy_pipeline_hygiene_board.py",
+      "replacement_target": "work_gtm_crm_intake.py pipeline-board",
+      "work_api_endpoints": ["/crm/opportunities/pipeline", "/crm/companies"],
+      "cutover_wave": "wave2_gtm",
+      "temporal_schedule_action": "swap_argv"
+    },
+    {
+      "legacy_agent_id": "sellsy-revenue-operator-approval-pack-tests",
+      "lane": "revenue_ops",
+      "legacy_script": "sellsy_revenue_operator_approval_pack_tests.py",
+      "replacement_target": "retire_sellsy_only_test",
+      "work_api_endpoints": [],
+      "cutover_wave": "wave2_gtm",
+      "temporal_schedule_action": "disable_legacy"
+    },
+    {
+      "legacy_agent_id": "sellsy-revenue-operator-approval-pack",
+      "lane": "revenue_ops",
+      "legacy_script": "sellsy_revenue_operator_approval_pack.py",
+      "replacement_target": "work_gtm_crm_intake.py pipeline-board",
+      "work_api_endpoints": ["/crm/opportunities/pipeline", "/collections/dunning/queue"],
+      "cutover_wave": "wave2_gtm",
+      "temporal_schedule_action": "swap_argv"
+    },
+    {
+      "legacy_agent_id": "sellsy-revenue-operator-decision-brief-tests",
+      "lane": "revenue_ops",
+      "legacy_script": "sellsy_revenue_operator_decision_brief_tests.py",
+      "replacement_target": "retire_sellsy_only_test",
+      "work_api_endpoints": [],
+      "cutover_wave": "wave2_gtm",
+      "temporal_schedule_action": "disable_legacy"
+    },
+    {
+      "legacy_agent_id": "sellsy-revenue-operator-decision-brief",
+      "lane": "revenue_ops",
+      "legacy_script": "sellsy_revenue_operator_decision_brief.py",
+      "replacement_target": "work_gtm_crm_intake.py pipeline-board",
+      "work_api_endpoints": ["/crm/opportunities/pipeline", "/invoicing/metrics"],
+      "cutover_wave": "wave2_gtm",
+      "temporal_schedule_action": "disable_legacy"
+    },
+    {
+      "legacy_agent_id": "sellsy-revenue-operator-dispatcher-tests",
+      "lane": "revenue_ops",
+      "legacy_script": "sellsy_revenue_operator_dispatcher_tests.py",
+      "replacement_target": "retire_sellsy_only_test",
+      "work_api_endpoints": [],
+      "cutover_wave": "wave2_gtm",
+      "temporal_schedule_action": "disable_legacy"
+    },
+    {
+      "legacy_agent_id": "sellsy-revenue-operator-dispatcher",
+      "lane": "revenue_ops",
+      "legacy_script": "sellsy_revenue_operator_dispatcher.py",
+      "replacement_target": "work_gtm_crm_intake.py intake-prospect",
+      "work_api_endpoints": ["/crm/companies", "/crm/opportunities", "/crm/activities"],
+      "cutover_wave": "wave2_gtm",
+      "temporal_schedule_action": "swap_argv"
+    },
+    {
+      "legacy_agent_id": "sellsy-tenders-sync-master",
+      "lane": "revenue_ops",
+      "legacy_script": "",
+      "replacement_target": "work_gtm_crm_intake.py intake-prospect",
+      "work_api_endpoints": ["/crm/companies", "/crm/opportunities", "/crm/activities"],
+      "cutover_wave": "wave2_gtm",
+      "temporal_schedule_action": "swap_argv"
+    }
+  ]
+}
