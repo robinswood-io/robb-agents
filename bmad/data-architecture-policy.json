@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "project": "robinswood-agents",
+  "data_profile": "infra_or_tooling",
+  "not_applicable_reason": "Outillage et agents automatisés Robinswood sans base OLTP ni lakehouse applicatif dans ce dépôt."
+}
