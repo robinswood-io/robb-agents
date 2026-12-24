@@ -44,7 +44,11 @@ class WorkCommercialClient:
     ) -> None:
         raw_url = base_url or os.environ.get("RBW_WORK_API_BASE_URL") or "https://work.rbw.ovh/api/v1"
         self.base_url = raw_url.rstrip("/")
-        self.api_key = api_key if api_key is not None else os.environ.get("WORK_API_KEY", "")
+        self.api_key = (
+            api_key
+            if api_key is not None
+            else (os.environ.get("WORK_API_KEY") or os.environ.get("RBW_WORK_API_KEY") or "")
+        )
         self.bearer_token = (
             bearer_token if bearer_token is not None else os.environ.get("WORK_BEARER_TOKEN", "")
         )

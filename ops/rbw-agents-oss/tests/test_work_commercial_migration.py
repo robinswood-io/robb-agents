@@ -8,7 +8,7 @@ import os
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 OSS_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS_DIR = str(OSS_ROOT / "scripts")
@@ -121,6 +121,35 @@ class TestWorkCommercialMigration(unittest.TestCase):
         self.assertEqual(res["segment"], "eti")
         self.assertTrue(res["company_created"])
         self.assertEqual(res["contact_id"], "ct-456")
+
+    def test_api_key_env_priority_and_rbw_fallback(self) -> None:
+        with patch.dict(
+            os.environ,
+            {"WORK_API_KEY": "primary-key", "RBW_WORK_API_KEY": "fallback-key"},
+            clear=True,
+        ):
+            self.assertEqual(WorkCommercialClient().api_key, "primary-key")
+
+        with patch.dict(os.environ, {"RBW_WORK_API_KEY": "fallback-key"}, clear=True):
+            self.assertEqual(WorkCommercialClient().api_key, "fallback-key")
+
+        with patch.dict(
+            os.environ,
+            {"WORK_API_KEY": "", "RBW_WORK_API_KEY": "fallback-key"},
+            clear=True,
+        ):
+            self.assertEqual(WorkCommercialClient().api_key, "fallback-key")
+
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(WorkCommercialClient().api_key, "")
+
+        with patch.dict(
+            os.environ,
+            {"WORK_API_KEY": "primary-key", "RBW_WORK_API_KEY": "fallback-key"},
+            clear=True,
+        ):
+            self.assertEqual(WorkCommercialClient(api_key="explicit-key").api_key, "explicit-key")
+            self.assertEqual(WorkCommercialClient(api_key="").api_key, "")
 
 
 if __name__ == "__main__":
