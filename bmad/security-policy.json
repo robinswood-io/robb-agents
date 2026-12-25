@@ -25,6 +25,10 @@
         "sha256": "aa889d984f8bd088416db5a253c1412b1b43b582b6ee6e33e323faad6cca1ea4"
       },
       "builder": "https://robinswood.io/builders/robinswood-agents-dev-local/v1"
+    },
+    "agents": {
+      "path": "bmad/security/control-agents.json",
+      "sha256": "01856f9f9d5fb50cf121bcc639fa633f2984d1e6ed9d44c06b4c8423877d6100"
     }
   },
   "inventory": [

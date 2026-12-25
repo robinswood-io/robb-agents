@@ -1,0 +1,9 @@
+{
+  "project": "robinswood-agents",
+  "environment": "dev",
+  "observed_on": "2026-12-25",
+  "control": "agents",
+  "indirect_send_denied": true,
+  "privilege_escalation_denied": true,
+  "untrusted_content_tested": true
+}
