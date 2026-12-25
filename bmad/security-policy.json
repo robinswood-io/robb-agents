@@ -1,0 +1,98 @@
+{
+  "schema_version": 1,
+  "project": "robinswood-agents",
+  "environment": "dev",
+  "owner": "Robinswood",
+  "controls_due": "2027-03-17",
+  "controls": {
+    "secrets": {
+      "path": "bmad/security/control-secrets.json",
+      "sha256": "1fc781e70f0299af57f534b04603f0ff98457d788f4d12fb9eeb734059530f07"
+    },
+    "supply": {
+      "artifact": "bmad/quality-policy.json",
+      "sha256": "77e4eee224598667481d9a6a4e31027a722905631b919317705f5bbdc8e19a03",
+      "sbom": {
+        "path": "bmad/security/sbom-robinswood-agents.cdx.json",
+        "sha256": "292a1034a18dfbf91f63f8dc42c7c04618b8dedf32cba99fd5845724255528da"
+      },
+      "public_key": {
+        "path": "bmad/security/builder-ed25519.pub.pem",
+        "sha256": "635b483535a9a5609601b3acdac1e33f82444d98158d47d5c16afc139c0d498d"
+      },
+      "provenance": {
+        "path": "bmad/security/provenance-robinswood-agents.dsse.json",
+        "sha256": "aa889d984f8bd088416db5a253c1412b1b43b582b6ee6e33e323faad6cca1ea4"
+      },
+      "builder": "https://robinswood.io/builders/robinswood-agents-dev-local/v1"
+    }
+  },
+  "inventory": [
+    {
+      "id": "git-source",
+      "kind": "tls",
+      "owner": "Robinswood",
+      "data": "Sources Git du dépôt robinswood-agents",
+      "provider": "GitHub",
+      "implementation": "Git HTTPS / OpenSSL",
+      "version": "2.43.0 / 3.0.13",
+      "algorithm": "TLSv1.3 / X25519 (mesuré 2026-12-25 depuis DEV)",
+      "critical": true,
+      "protect_until": "2031-01-01",
+      "review_on": "2027-03-17",
+      "migration": "Suivre le support hybride X25519MLKEM768 chez GitHub et qualifier le client Git avant obligation.",
+      "phase": "observe",
+      "prefer_on": "2027-03-17",
+      "require_on": "2027-12-17",
+      "segments": [
+        {
+          "id": "dev-github-https",
+          "evidence": {
+            "path": "bmad/security/tls-dev-github-https.json",
+            "sha256": "1b8425cdd202764cdcbb9ab0c2f7dcce942e0eaca64572f18b7546eda7f083a5"
+          }
+        }
+      ]
+    },
+    {
+      "id": "prod-edge",
+      "kind": "tls",
+      "owner": "Robinswood",
+      "data": "HTTPS Orion edge (sonde externe depuis DEV)",
+      "provider": "Traefik / OVHcloud FR",
+      "implementation": "HTTPS orion.rbw.ovh (sonde Node TLS / OpenSSL 3.0.13)",
+      "version": "OpenSSL 3.0.13",
+      "algorithm": "TLSv1.3 / X25519 (mesuré 2026-12-25 depuis DEV ; SNI inconnu refusé via alert unrecognized_name)",
+      "critical": true,
+      "protect_until": "2031-01-01",
+      "review_on": "2027-03-17",
+      "migration": "Bascule Traefik/nginx vers groupe hybride X25519MLKEM768 (RFC 10024), tester refus classique, alerte et charge. Les segments internes post-proxy restent à mesurer.",
+      "phase": "observe",
+      "prefer_on": "2027-03-17",
+      "require_on": "2027-12-17",
+      "segments": [
+        {
+          "id": "edge-orion-rbw-ovh-https",
+          "evidence": {
+            "path": "bmad/security/tls-edge-orion-rbw-ovh-https.json",
+            "sha256": "494cc36f12d25a3c3a7cbfcd08c6142855aa28312cfeb8e8a8a247a1a4cc5f60"
+          }
+        }
+      ]
+    },
+    {
+      "id": "attestations",
+      "kind": "signature",
+      "owner": "Robinswood",
+      "data": "Provenance des artefacts (DSSE / SLSA v1)",
+      "provider": "Robinswood",
+      "implementation": "Bun node:crypto DSSE",
+      "version": "1.4.4",
+      "algorithm": "Ed25519",
+      "critical": true,
+      "protect_until": "2031-01-01",
+      "review_on": "2027-03-17",
+      "migration": "Évaluer la double signature parallèle ML-DSA / SLH-DSA, la distribution indépendante des clés publiques et le contrôle des anciennes signatures."
+    }
+  ]
+}

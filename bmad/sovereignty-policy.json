@@ -1,0 +1,100 @@
+{
+  "schema_version": 1,
+  "project": "robinswood-agents",
+  "locations": [
+    {
+      "flow": "application_data",
+      "provider": "ovhcloud-fr",
+      "account": "orion-rbw-ovh-edge",
+      "country": "FR",
+      "starts_on": "2026-12-25",
+      "expires": "2027-03-17",
+      "evidence": {
+        "path": "bmad/production-target.json",
+        "sha256": "376077694efbbaf81f0fcbd3be6891be03aa4f38fdbe0ee7af152764a892f49e"
+      }
+    },
+    {
+      "flow": "application_data",
+      "provider": "slack-microsoft-google-oauth",
+      "account": "robb-agents-oauth-connectors",
+      "country": "UNVERIFIED_GLOBAL",
+      "starts_on": "2026-12-25",
+      "expires": "2027-03-17",
+      "evidence": {
+        "path": ".env.example",
+        "sha256": "b06c10ca2e1bf7b338b704ee8a4c150e0e918ec028ed03d1c8689b389b3a86ad"
+      }
+    },
+    {
+      "flow": "source_code",
+      "provider": "ovhcloud-dev",
+      "account": "robinswood-agents-dev-workspace",
+      "country": "FR",
+      "starts_on": "2026-12-25",
+      "expires": "2027-03-17",
+      "evidence": {
+        "path": "bmad/PROJECT-POLICY.md",
+        "sha256": "7f2bee63ee00ff404d0cfd5363c189c0f7460995c62ab22ac32dc401198adafa"
+      }
+    },
+    {
+      "flow": "source_code",
+      "provider": "github",
+      "account": "robinswood-io/robb-agents",
+      "country": "UNVERIFIED_GLOBAL",
+      "starts_on": "2026-12-25",
+      "expires": "2027-03-17",
+      "evidence": {
+        "path": "bmad/production-target.json",
+        "sha256": "376077694efbbaf81f0fcbd3be6891be03aa4f38fdbe0ee7af152764a892f49e"
+      }
+    },
+    {
+      "flow": "ai_prompts",
+      "provider": "anthropic-openai",
+      "account": "robb-agents-llm-sdks",
+      "country": "UNVERIFIED_GLOBAL",
+      "starts_on": "2026-12-25",
+      "expires": "2027-03-17",
+      "evidence": {
+        "path": "package.json",
+        "sha256": "771e8626abdd15688d70c7e78a2ad7aadf130fabfac5605748163c5e0a726035"
+      }
+    },
+    {
+      "flow": "logs",
+      "provider": "sentry",
+      "account": "sentry-electron-react",
+      "country": "UNVERIFIED_GLOBAL",
+      "starts_on": "2026-12-25",
+      "expires": "2027-03-17",
+      "evidence": {
+        "path": "package.json",
+        "sha256": "771e8626abdd15688d70c7e78a2ad7aadf130fabfac5605748163c5e0a726035"
+      }
+    },
+    {
+      "flow": "backups",
+      "provider": "aws-s3-unpinned",
+      "account": "robb-agents-s3-client-unverified",
+      "country": "UNVERIFIED_GLOBAL",
+      "starts_on": "2026-12-25",
+      "expires": "2027-03-17",
+      "evidence": {
+        "path": "package.json",
+        "sha256": "771e8626abdd15688d70c7e78a2ad7aadf130fabfac5605748163c5e0a726035"
+      }
+    }
+  ],
+  "preauthorization": {
+    "status": "proposed",
+    "responsible_name": null,
+    "policy_id": null,
+    "starts_on": null,
+    "expires": null,
+    "user_approval": null,
+    "scopes": []
+  },
+  "exceptions": []
+}

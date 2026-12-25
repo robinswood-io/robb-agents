@@ -1,0 +1,15 @@
+{
+  "project": "robinswood-agents",
+  "environment": "dev",
+  "observed_on": "2026-12-25",
+  "control": "tls",
+  "segment": "dev-github-https",
+  "protocol": "TLSv1.3",
+  "group": "X25519",
+  "certificate_valid": true,
+  "untrusted_ca_denied": true,
+  "wrong_hostname_denied": true,
+  "classical_only_denied": false,
+  "alert_tested": false,
+  "load_tested": false
+}
