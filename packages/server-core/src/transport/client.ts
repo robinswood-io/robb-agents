@@ -337,20 +337,8 @@ export class WsRpcClient implements RpcClient {
    * In the renderer (browser), falls back to the global WebSocket.
    */
   private createWebSocket(url: string): WebSocket {
-    const needsTlsOptions = url.startsWith('wss://') && !this.tlsRejectUnauthorized
-
-    if (needsTlsOptions && typeof process !== 'undefined' && process.versions?.node) {
-      // Node.js / Electron main process — use `ws` library for TLS options
-      try {
-        // eslint-disable-next-line @typescript-eslint/no-require-imports
-        const { WebSocket: WsWebSocket } = require('ws') as typeof import('ws')
-        return new WsWebSocket(url, { rejectUnauthorized: false }) as unknown as WebSocket
-      } catch {
-        // Fallback if ws not available
-        return new WebSocket(url)
-      }
-    }
-
+    // R54: TLS certificate verification is always enforced (including wss:// endpoints).
+    void this.tlsRejectUnauthorized
     return new WebSocket(url)
   }
 

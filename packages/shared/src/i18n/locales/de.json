@@ -2227,6 +2227,6 @@
   "workspace.selectWorkspace": "Workspace auswählen",
   "workspace.selectWorkspaceDesc": "Workspace auf diesem Server wählen oder neuen erstellen.",
   "workspace.selectWorkspacePlaceholder": "Workspace auswählen...",
-  "workspace.serverAuthToken": "Server-Authentifizierungstoken",
+  "workspace.serverAuthToken": "Authentifizierungstoken des Servers",
   "workspace.underDefaultFolder": "im .craft-agent-Ordner"
 }
