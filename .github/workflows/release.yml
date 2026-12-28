@@ -220,7 +220,7 @@ jobs:
           platform=macos-${{ matrix.arch }}
           signing=$([[ "${{ needs.preflight.outputs.publish }}" == "true" ]] && echo verified-developer-id-and-notarized || echo unsigned-test-artifact)
           EOF
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-${{ matrix.arch }}
           retention-days: 14
@@ -310,7 +310,7 @@ jobs:
           if ('${{ needs.preflight.outputs.publish }}' -eq 'true' -and '${{ vars.WINDOWS_SIGNING_MODE || 'unsigned' }}' -ne 'unsigned') { $e2eArgs += '-RequireAuthenticode' }
           & powershell @e2eArgs
           if ($LASTEXITCODE -ne 0) { throw 'Isolated Windows installer journey failed' }
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-x64
           retention-days: 14
@@ -364,7 +364,7 @@ jobs:
           platform=linux-x64
           signing=checksum-and-provenance-verified
           EOF
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-x64
           retention-days: 14
