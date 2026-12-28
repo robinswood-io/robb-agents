@@ -433,7 +433,7 @@ jobs:
             --release-dir release-assets \
             --version "${{ needs.preflight.outputs.version }}"
       - name: Generate release SBOM
-        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           path: release-assets
           format: spdx-json
