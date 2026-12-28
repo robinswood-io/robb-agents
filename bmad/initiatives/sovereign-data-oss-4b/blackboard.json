@@ -1,0 +1,64 @@
+{
+  "schema_version": 2,
+  "slug": "sovereign-data-oss-4b",
+  "title": "Piste 4B SQLite x6, JSON plats et policy PG19",
+  "project": "robinswood-agents",
+  "status": "completed",
+  "created_at": "2026-12-28T09:58:28.617Z",
+  "updated_at": "2026-12-28T10:03:49.583Z",
+  "spine_shared_paths": [],
+  "artifacts": {
+    "prd": "bmad/initiatives/sovereign-data-oss-4b/01-prd.md",
+    "architecture_spine": "bmad/initiatives/sovereign-data-oss-4b/02-architecture-spine.md",
+    "qa_report": "bmad/initiatives/sovereign-data-oss-4b/04-qa-report.md",
+    "adversarial_report": "bmad/initiatives/sovereign-data-oss-4b/03-adversarial-report.md"
+  },
+  "stories": [
+    {
+      "id": "story-01-pg-state-store-4b",
+      "title": "Migration SQLite x6, JSON plats et policy PG19",
+      "persona": "backend-chain",
+      "story_file": "bmad/initiatives/sovereign-data-oss-4b/stories/story-01-pg-state-store-4b.md",
+      "paths": [
+        "ops/rbw-agents-oss/scripts/lib/rbw_pg_state_store.py",
+        "ops/rbw-agents-oss/scripts/lib/rbw_campaign_pg_adapter.py",
+        "ops/rbw-agents-oss/scripts/outbound_sender_guard.py",
+        "ops/rbw-agents-oss/scripts/robinswood_evergreen_audit.py",
+        "ops/rbw-agents-oss/scripts/robinswood_evergreen_france.py",
+        "ops/rbw-agents-oss/scripts/scotland_executive_conference_october.py",
+        "ops/rbw-agents-oss/scripts/scotland_conference_marketing.py",
+        "ops/rbw-agents-oss/scripts/evergreen_queue_continuity.py",
+        "ops/rbw-agents-oss/scripts/evergreen_sender_pilot.py",
+        "ops/rbw-agents-oss/apps/orchestrator-temporal/runtime_v2_bridge.py",
+        "ops/rbw-agents-oss/apps/orchestrator-temporal/event_bridge.py",
+        "ops/rbw-agents-oss/packages/rbw_agent_runtime/telemetry.py",
+        "ops/rbw-agents-oss/tests/test_pg_state_store_migration.py",
+        "bmad/data-architecture-policy.json"
+      ],
+      "reads": [
+        "ops/rbw-agents-oss/scripts/lib/rbw_sovereign_data_client.py",
+        "ops/rbw-agents-oss/scripts/lib/rbw_sovereign_crypto.py"
+      ],
+      "resources": [],
+      "status": "ready",
+      "summary": "Piste 4B done: PG19 state store (5 tables orion.* + outbox), 10 scripts migrated zero static sqlite3, sovereign email reads default RBW_ALLOW_LEGACY_GMAIL_READ=0, JSON mirrors opt-in RBW_LEGACY_JSON_MIRROR=1, policy v1 valid, 21/21 tests OK, ruff OK.",
+      "updated_at": "2026-12-28T10:03:27.111Z"
+    }
+  ],
+  "critical_gates": [],
+  "adversarial_verdict": {
+    "status": "PASS",
+    "gates": [],
+    "runner_receipts": [
+      {
+        "runner": "unittest",
+        "suite_path": "ops/rbw-agents-oss/tests/test_sovereign_data_property.py",
+        "exit_code": 0,
+        "duration_ms": 160,
+        "summary": "....\n----------------------------------------------------------------------\nRan 4 tests in 0.003s\n\nOK"
+      }
+    ],
+    "report_path": "bmad/initiatives/sovereign-data-oss-4b/03-adversarial-report.md",
+    "verified_at": "2026-12-28T10:03:49.288Z"
+  }
+}

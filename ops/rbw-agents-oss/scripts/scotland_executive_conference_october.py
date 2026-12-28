@@ -1,13 +1,26 @@
 #!/usr/bin/env python3
 """Bounded Scottish executive conference campaign. No advertising or CRM mutation."""
 from __future__ import annotations
-import argparse, base64, copy, fcntl, hashlib, html, json, os, random, re, sqlite3, sys, time
+import argparse, base64, copy, fcntl, hashlib, html, json, os, random, re, time
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from email.utils import getaddresses
 from pathlib import Path
 from urllib import request, parse, error
 from zoneinfo import ZoneInfo
+
+from lib.rbw_campaign_pg_adapter import (
+    CampaignStateStore,
+    default_sovereign_client,
+    find_gmail_artifact_by_id,
+    open_campaign_store,
+    search_gmail_artifacts,
+)
+from lib.rbw_pg_state_store import (
+    allow_legacy_gmail_read,
+    legacy_sqlite_read_import_enabled,
+    load_legacy_sqlite_rows_readonly,
+)
 
 WS = Path('/home/craft/.craft-agent/workspaces/my-workspace-2')
 ROOT = WS / 'campaigns/ops/product-campaigns/scotland-executive-conference-october-2026'
@@ -98,12 +111,14 @@ def verify_contract(c):
         require(c['templates']['programme']['url'] in c['templates']['programme']['body'], 'programme_link_missing')
     require(c['activation'] in ['prepared', 'active', 'paused', 'complete'])
 
-def pacing(db, limits, t):
+def pacing(db: CampaignStateStore, limits, t):
     # Every durable reservation consumes capacity, including unresolved sends.
     stamps = []
-    for row in db.execute('SELECT created,checks FROM touches'):
-        verified_at = json.loads(row['checks'] or '{}').get('gmailSentAt', row['created'])
-        stamps.append(max(dt(row['created']),dt(verified_at)))
+    for row in db.list_items('touch'):
+        checks_raw = row.get('checks')
+        checks_obj = json.loads(checks_raw) if isinstance(checks_raw, str) and checks_raw else (checks_raw if isinstance(checks_raw, dict) else {})
+        verified_at = checks_obj.get('gmailSentAt', row['created'])
+        stamps.append(max(dt(str(row['created'])), dt(str(verified_at))))
     hourly = sum(x > t - timedelta(hours=1) for x in stamps)
     remaining = max(0, (max(stamps) + timedelta(seconds=limits.get('minimumSendIntervalSeconds', 0)) - t).total_seconds()) if stamps else 0
     reasons = []
@@ -253,7 +268,7 @@ class Gateway:
         if data is not None:
             headers['Content-Type'] = 'application/json'
         # Only idempotent reads may retry. A Gmail write with an ambiguous
-        # outcome remains reserved in SQLite and is reconciled on the next run.
+        # outcome remains reserved in PG19 and is reconciled on the next run.
         attempts = 3 if data is None else 1
         for attempt in range(attempts):
             try:
@@ -319,16 +334,22 @@ def verify_effect(gateway, sent_id, item, draft, operation, expected, thread_id=
     }
     return all(checks.values()), m, checks
 
-def database(root):
-    db = sqlite3.connect(root / 'campaign-state.sqlite3')
-    db.row_factory = sqlite3.Row
-    db.executescript("""
-      CREATE TABLE IF NOT EXISTS touches(item TEXT, step TEXT, variant TEXT, created TEXT,
-        state TEXT, operation TEXT UNIQUE, expected TEXT, draft TEXT, signature TEXT,
-        gmail_id TEXT, thread_id TEXT, checks TEXT, PRIMARY KEY(item,step));
-      CREATE TABLE IF NOT EXISTS replies(gmail_id TEXT PRIMARY KEY,item TEXT,kind TEXT,observed TEXT,evidence TEXT);
-    """)
-    return db
+def database(root, *, store=None):
+    del root
+    return open_campaign_store(campaign='scotland-executive-conference-october-2026', namespace='scotland', store=store)
+
+def import_legacy_sqlite_readonly(db: CampaignStateStore, sqlite_path: Path) -> dict[str, int]:
+    """Import lecture seule depuis SQLite legacy si RBW_LEGACY_SQLITE_READ_IMPORT=1."""
+    if not legacy_sqlite_read_import_enabled():
+        return {'touches': 0, 'replies': 0}
+    touches = load_legacy_sqlite_rows_readonly(sqlite_path, 'SELECT * FROM touches')
+    replies = load_legacy_sqlite_rows_readonly(sqlite_path, 'SELECT * FROM replies')
+    for row in touches:
+        key = f"{row['item']}:{row['step']}"
+        db.put_item('touch', key, row, state=str(row.get('state') or 'pending'))
+    for row in replies:
+        db.put_item('reply', str(row['gmail_id']), {**row, 'kind_value': row.get('kind')}, state=str(row.get('kind') or 'reply_received'))
+    return {'touches': len(touches), 'replies': len(replies)}
 
 def suppressed(path):
     obj = read(path)
@@ -347,12 +368,14 @@ def add_suppression(email, reason, message_id):
             obj['updatedAt'] = stamp(now())
             save(GLOBAL_SUPPRESSION, obj)
 
-def learn(db, t, copy_version=None):
+def learn(db: CampaignStateStore, t, copy_version=None):
     result = {}
+    touches = db.list_items('touch')
+    replies = db.list_items('reply')
     for v in ['A','B']:
-        matured = [x['item'] for x in db.execute("SELECT * FROM touches WHERE step='initial' AND state='sent_verified' AND variant=?", (v,)) if business_days(dt(x['created']),t) >= 3 and (copy_version is None or json.loads(x['draft']).get('copyVersion','legacy') == copy_version)]
+        matured = [x['item'] for x in touches if x.get('step')=='initial' and x.get('state')=='sent_verified' and x.get('variant')==v and business_days(dt(str(x['created'])),t) >= 3 and (copy_version is None or json.loads(str(x['draft'])).get('copyVersion','legacy') == copy_version)]
         reward_kind = 'qualified_need' if copy_version else 'qualified_interest'
-        success = len({x['item'] for x in db.execute("SELECT * FROM replies WHERE kind=?", (reward_kind,))} & set(matured))
+        success = len({x['item'] for x in replies if (x.get('kind_value') or x.get('kind'))==reward_kind} & set(matured))
         result[v] = {'maturedCompanies':len(matured),'qualifiedCompanies':success,'posteriorMean':(1+success)/(2+len(matured))}
     # Balanced exploration until evidence is adequate; technical success is not a reward.
     ready = all(x['maturedCompanies'] >= 8 for x in result.values()) and sum(x['qualifiedCompanies'] for x in result.values()) >= 3
@@ -361,7 +384,17 @@ def learn(db, t, copy_version=None):
     winner = ('A' if probability_a >= .95 else 'B' if probability_a <= .05 else None) if ready else None
     return {'arms':result,'winner':winner,'allocation':'balanced' if not winner else '75_percent_winner_25_percent_exploration','reward':'one_qualified_need_per_company' if copy_version else 'one_qualified_interest_per_company','copyVersion':copy_version or 'legacy','probabilityABeatsB':probability_a,'minMaturedCompaniesPerArm':8,'opensUsed':False,'automaticBudgetOrAudienceChanges':False}
 
-def run(root=ROOT, gateway=None, apply=False, t=None, suppression_path=GLOBAL_SUPPRESSION):
+def _read_gmail_search(g, sovereign_client, query: str) -> list[dict[str, object]]:
+    if sovereign_client is not None:
+        return search_gmail_artifacts(sovereign_client, query, limit=50)
+    return [{'id': m['id']} for m in g.search(query)]
+
+def _read_gmail_get(g, sovereign_client, message_id: str) -> dict[str, object] | None:
+    if sovereign_client is not None:
+        return find_gmail_artifact_by_id(sovereign_client, message_id)
+    return g.get(message_id)
+
+def run(root=ROOT, gateway=None, apply=False, t=None, suppression_path=GLOBAL_SUPPRESSION, *, store=None, sovereign_client=None):
     realtime = t is None
     t = t or now()
     c = read(root / 'campaign-contract.json')
@@ -377,106 +410,109 @@ def run(root=ROOT, gateway=None, apply=False, t=None, suppression_path=GLOBAL_SU
             url=parse.urlparse(evidence.get('roleEvidenceUrl',''))
             if url.scheme=='https' and url.hostname in [item['domain'],'www.'+item['domain']]:
                 item.update({k:evidence[k] for k in evidence_keys if k in evidence})
-    db = database(root)
+    db = database(root, store=store)
     decision = []
     # Pending sends are reconciled, never automatically repeated after an unknown outcome.
     g = gateway
+    sov = None if allow_legacy_gmail_read() else default_sovereign_client(sovereign_client)
     if apply:
         g = g or Gateway()
-        for row in db.execute("SELECT * FROM touches WHERE state!='sent_verified'").fetchall():
-            matches = g.search('in:sent rfc822msgid:' + row['operation'] + '@robinswood.io')
+        for row in [x for x in db.list_items('touch') if x.get('state') != 'sent_verified']:
+            matches = _read_gmail_search(g, sov, 'in:sent rfc822msgid:' + str(row['operation']) + '@robinswood.io')
             if len(matches) == 1:
                 item = next(x for x in c['items'] if x['id'] == row['item'])
-                ok,m,checks = verify_effect(g,matches[0]['id'],item,json.loads(row['draft']),row['operation'],row['expected'],row['thread_id'])
+                ok,m,checks = verify_effect(g,str(matches[0]['id']),item,json.loads(str(row['draft'])),str(row['operation']),str(row['expected']),row.get('thread_id'))
                 if ok:
                     checks['gmailSentAt'] = stamp(datetime.fromtimestamp(int(m['internalDate'])/1000,timezone.utc))
-                    db.execute("UPDATE touches SET state='sent_verified',gmail_id=?,thread_id=?,checks=? WHERE item=? AND step=?", (m['id'],m['threadId'],json.dumps(checks),row['item'],row['step']))
-                    db.commit()
-        verified_initials=db.execute("SELECT * FROM touches WHERE step='initial' AND state='sent_verified'").fetchall()
+                    updated_row = {**row, 'state': 'sent_verified', 'gmail_id': m['id'], 'thread_id': m['threadId'], 'checks': json.dumps(checks)}
+                    db.put_item('touch', f"{row['item']}:{row['step']}", updated_row, state='sent_verified', recipient_email=item['email'])
+        verified_initials=[x for x in db.list_items('touch') if x.get('step')=='initial' and x.get('state')=='sent_verified']
         for row in verified_initials:
-            messages = g.call('/threads/' + row['thread_id'] + '?format=full').get('messages',[])
             item = next(x for x in c['items'] if x['id']==row['item'])
-            # A fresh reply may arrive in a new thread. It stops the sequence,
-            # but qualifies as a lead only when bound to the invitation thread.
-            for match in g.search('after:'+dt(row['created']).date().isoformat()+' from:'+item['email']+' -in:sent'):
-                if match['id'] not in {m['id'] for m in messages}:
-                    m=g.get(match['id'])
-                    if addresses(header(m,'From'))==[item['email']] and SENDER in addresses(header(m,'To')):
-                        messages.append(m)
+            if sov is not None:
+                messages = [m for m in search_gmail_artifacts(sov, item['email'], limit=50) if m.get('threadId') == row.get('thread_id') or (addresses(header(m,'From'))==[item['email']] and SENDER in addresses(header(m,'To')))]
+            else:
+                messages = g.call('/threads/' + str(row['thread_id']) + '?format=full').get('messages',[])
+                for match in g.search('after:'+dt(str(row['created'])).date().isoformat()+' from:'+item['email']+' -in:sent'):
+                    if match['id'] not in {m['id'] for m in messages}:
+                        m=g.get(match['id'])
+                        if addresses(header(m,'From'))==[item['email']] and SENDER in addresses(header(m,'To')):
+                            messages.append(m)
             for m in messages:
-                if 'SENT' in m.get('labelIds', []) or int(m.get('internalDate',0)) <= dt(row['created']).timestamp()*1000:
+                if 'SENT' in m.get('labelIds', []) or int(m.get('internalDate',0)) <= dt(str(row['created'])).timestamp()*1000:
                     continue
                 kind,evidence = classify(m)
-                # Bare acceptance asks for the programme only when that was the
-                # actual stored invitation, never from a newly changed template.
-                invitation=json.loads(row['draft'])
+                invitation=json.loads(str(row['draft']))
                 if kind=='qualified_interest' and 'one-page programme' in invitation['body'].lower() and re.fullmatch(r"yes[,.! ]*(?:please[.! ]*)?|please[.! ]*|sure[.! ]*", evidence):
                     kind='programme_requested'
-                if (addresses(header(m,'From')) != [item['email']] or m.get('threadId') != row['thread_id']) and kind in ['qualified_interest','qualified_need','programme_requested']:
+                if (addresses(header(m,'From')) != [item['email']] or m.get('threadId') != row.get('thread_id')) and kind in ['qualified_interest','qualified_need','programme_requested']:
                     kind='reply_received'
-                db.execute("INSERT OR IGNORE INTO replies VALUES(?,?,?,?,?)", (m['id'],item['id'],kind,stamp(t),evidence))
+                db.put_item_if_absent('reply', str(m['id']), {'gmail_id':m['id'],'item':item['id'],'kind':kind,'kind_value':kind,'observed':stamp(t),'evidence':evidence}, state=kind, recipient_email=item['email'])
                 if kind in ['opt_out_or_negative','complaint','delivery_failure']:
-                    add_suppression(item['email'],kind,m['id'])
-            db.commit()
+                    add_suppression(item['email'],kind,str(m['id']))
         if verified_initials:
-            since=min(dt(r['created']).date().isoformat() for r in verified_initials)
-            for found in g.search('after:'+since+' -in:sent {from:mailer-daemon from:postmaster subject:undeliverable subject:"delivery status"}'):
-                m=g.get(found['id'])
-                if 'SENT' in m.get('labelIds',[]):continue
+            since=min(dt(str(r['created'])).date().isoformat() for r in verified_initials)
+            bounce_refs = _read_gmail_search(g, sov, 'after:'+since+' -in:sent {from:mailer-daemon from:postmaster subject:undeliverable subject:"delivery status"}')
+            for found in bounce_refs:
+                m = found if sov is not None else _read_gmail_get(g, sov, str(found['id']))
+                if m is None or 'SENT' in m.get('labelIds',[]):
+                    continue
                 text=plain(m.get('payload',{}))
                 for row in verified_initials:
                     item=next(x for x in c['items'] if x['id']==row['item'])
-                    if (row['operation'] in text or item['email'].lower() in text.lower()) and classify(m)[0]=='delivery_failure':
-                        db.execute("INSERT OR IGNORE INTO replies VALUES(?,?,?,?,?)",(m['id'],item['id'],'delivery_failure',stamp(t),text[:600]))
-                        add_suppression(item['email'],'delivery_failure',m['id'])
-            db.commit()
+                    if (str(row['operation']) in text or item['email'].lower() in text.lower()) and classify(m)[0]=='delivery_failure':
+                        db.put_item_if_absent('reply', str(m['id']), {'gmail_id':m['id'],'item':item['id'],'kind':'delivery_failure','kind_value':'delivery_failure','observed':stamp(t),'evidence':text[:600]}, state='delivery_failure', recipient_email=item['email'])
+                        add_suppression(item['email'],'delivery_failure',str(m['id']))
     if realtime:
         t = now()
-        # Absorb small scheduler/network jitter without turning a tick into a burst.
         wait = pacing(db, c['limits'], t)['waitSeconds']
         if 0 < wait <= 30:
             time.sleep(wait)
             t = now()
     copy_version=c['templates']['A'].get('version')
     learning = learn(db,t,copy_version)
-    danger = db.execute("SELECT count(*) FROM replies WHERE kind IN ('complaint','delivery_failure')").fetchone()[0]
-    unknown = db.execute("SELECT count(*) FROM touches WHERE state!='sent_verified'").fetchone()[0]
+    all_touches = db.list_items('touch')
+    all_replies = db.list_items('reply')
+    danger = sum(1 for r in all_replies if (r.get('kind_value') or r.get('kind')) in ('complaint','delivery_failure'))
+    unknown = sum(1 for x in all_touches if x.get('state') != 'sent_verified')
     local = t.astimezone(ZoneInfo('Europe/London'))
-    daily = sum(dt(x['created']).astimezone(ZoneInfo('Europe/London')).date()==local.date() for x in db.execute("SELECT created FROM touches"))
-    weekly = sum(dt(x['created']).astimezone(ZoneInfo('Europe/London')).isocalendar()[:2]==local.isocalendar()[:2] for x in db.execute("SELECT created FROM touches"))
-    arm_counts = {v:db.execute("SELECT count(*) FROM touches WHERE step='initial' AND variant=?",(v,)).fetchone()[0] for v in ['A','B']}
+    daily = sum(dt(str(x['created'])).astimezone(ZoneInfo('Europe/London')).date()==local.date() for x in all_touches)
+    weekly = sum(dt(str(x['created'])).astimezone(ZoneInfo('Europe/London')).isocalendar()[:2]==local.isocalendar()[:2] for x in all_touches)
+    arm_counts = {v:sum(1 for x in all_touches if x.get('step')=='initial' and x.get('variant')==v) for v in ['A','B']}
     sent_this_run = 0
     company_by_item = {x['id']:x['domain'] for x in c['items']}
-    requested={r['item'] for r in db.execute("SELECT item FROM replies WHERE kind='programme_requested'")}
-    delivered={r['item'] for r in db.execute("SELECT item FROM touches WHERE step='programme'")}
+    requested={str(r['item']) for r in all_replies if (r.get('kind_value') or r.get('kind'))=='programme_requested'}
+    delivered={str(r['item']) for r in all_touches if r.get('step')=='programme'}
     ordered_items=sorted(c['items'],key=lambda item:0 if item['id'] in requested-delivered else 1)
-    for n,item in enumerate(ordered_items):
+    for item in ordered_items:
+        all_touches = db.list_items('touch')
+        all_replies = db.list_items('reply')
         reasons = eligible(item,proofs.get(item['email']),t)
         if item['email'] in suppressed(suppression_path):
             reasons.append('suppressed')
-        existing = db.execute("SELECT * FROM touches WHERE item=? AND step='initial'",(item['id'],)).fetchone()
-        owned_company = [x for x in db.execute("SELECT item FROM touches WHERE step='initial'") if company_by_item.get(x['item']) == item['domain'] and x['item'] != item['id']]
+        existing = db.get_item('touch', f"{item['id']}:initial")
+        owned_company = [x for x in all_touches if x.get('step')=='initial' and company_by_item.get(x['item']) == item['domain'] and x['item'] != item['id']]
         if owned_company:
             reasons.append('another_executive_already_contacted_at_company')
         programme_reply=None
         step,variant,parent,thread = 'initial',('A' if arm_counts['A']<=arm_counts['B'] else 'B'),None,None
         if existing:
-            step,variant,thread = 'followup',existing['variant'],existing['thread_id']
-            response_rows=db.execute("SELECT * FROM replies WHERE item=? ORDER BY observed,gmail_id",(item['id'],)).fetchall()
-            requests=[r for r in response_rows if r['kind']=='programme_requested']
-            negative=any(r['kind'] in ['opt_out_or_negative','complaint','delivery_failure'] for r in response_rows)
-            already_programme=db.execute("SELECT 1 FROM touches WHERE item=? AND step='programme'",(item['id'],)).fetchone()
+            step,variant,thread = 'followup',existing['variant'],existing.get('thread_id')
+            response_rows=sorted([r for r in all_replies if r.get('item')==item['id']], key=lambda r:(str(r.get('observed','')),str(r.get('gmail_id',''))))
+            requests=[r for r in response_rows if (r.get('kind_value') or r.get('kind'))=='programme_requested']
+            negative=any((r.get('kind_value') or r.get('kind')) in ['opt_out_or_negative','complaint','delivery_failure'] for r in response_rows)
+            already_programme=db.get_item('touch', f"{item['id']}:programme") is not None
             if requests and not negative and 'programme' in c['templates'] and not already_programme:
                 step='programme'
                 programme_reply=requests[-1]['gmail_id']
             else:
-                if db.execute("SELECT 1 FROM touches WHERE item=? AND step='followup'",(item['id'],)).fetchone():
+                if db.get_item('touch', f"{item['id']}:followup") is not None:
                     reasons.append('sequence_complete')
                 if response_rows:
                     reasons.append('reply_received_stop_sequence')
-                if business_days(dt(existing['created']),t)<3:
+                if business_days(dt(str(existing['created'])),t)<3:
                     reasons.append('followup_not_due')
-            if existing['state'] != 'sent_verified':
+            if existing.get('state') != 'sent_verified':
                 reasons.append('initial_effect_not_verified')
         if step=='initial' and local.date().isoformat()>c['limits']['lastInitialDate']:
             reasons.append('initial_window_expired')
@@ -499,65 +535,65 @@ def run(root=ROOT, gateway=None, apply=False, t=None, suppression_path=GLOBAL_SU
             reasons.append('touch_cap_reached')
         if learning['winner'] and sum(arm_counts.values())%4!=3 and step=='initial':
             variant=learning['winner']
-        draft=body(c,item,variant,step,json.loads(existing['draft']) if existing else None)
+        draft=body(c,item,variant,step,json.loads(str(existing['draft'])) if existing else None)
         row={'id':item['id'],'company':item['company'],'step':step,'variant':variant,'blockingReasons':sorted(set(reasons)),'status':'blocked' if reasons else 'ready'}
         if not reasons and apply:
-            # Search current relationship at company and recipient level immediately before send.
-            matches=g.search('in:anywhere {to:'+item['email']+' from:'+item['email']+' to:'+item['domain']+' from:'+item['domain']+'}')
-            permitted={x['gmail_id'] for x in db.execute("SELECT gmail_id FROM touches WHERE item=? AND state='sent_verified'",(item['id'],))}
+            matches=_read_gmail_search(g, sov, 'in:anywhere {to:'+item['email']+' from:'+item['email']+' to:'+item['domain']+' from:'+item['domain']+'}')
+            permitted={str(x['gmail_id']) for x in all_touches if x.get('item')==item['id'] and x.get('state')=='sent_verified' and x.get('gmail_id')}
             if step=='programme':
-                request_message=g.get(programme_reply)
-                require(addresses(header(request_message,'From')) == [item['email']] and request_message.get('threadId') == thread and 'SENT' not in request_message.get('labelIds',[]), 'programme_request_not_bound_to_recipient_thread')
-                permitted.update(r['gmail_id'] for r in db.execute("SELECT gmail_id FROM replies WHERE item=?",(item['id'],)))
-            if any(m['id'] not in permitted for m in matches):
+                request_message=_read_gmail_get(g, sov, str(programme_reply))
+                require(request_message is not None and addresses(header(request_message,'From')) == [item['email']] and request_message.get('threadId') == thread and 'SENT' not in request_message.get('labelIds',[]), 'programme_request_not_bound_to_recipient_thread')
+                permitted.update(str(r['gmail_id']) for r in all_replies if r.get('item')==item['id'])
+            if any(str(m['id']) not in permitted for m in matches):
                 row.update(status='blocked',blockingReasons=['existing_company_or_recipient_relationship'])
             else:
                 if existing:
-                    parent=g.get(programme_reply or existing['gmail_id'])
+                    parent=_read_gmail_get(g, sov, str(programme_reply or existing['gmail_id']))
                 operation='rbw-scotland-'+digest({'id':item['id'],'step':step,'draft':draft})[:40]
                 raw,expected,signature=g.prepare(item,draft,operation,parent)
                 require(draft['body'].startswith('Hello '+item['firstName']+',') and 'no thanks' in draft['body'].lower())
-                # Reserve and fsync via SQLite before contacting Gmail. Any uncertain effect stops the campaign.
-                db.execute("INSERT INTO touches VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",(item['id'],step,variant,stamp(t),'pending',operation,expected,json.dumps(draft),signature,None,thread,None))
-                db.commit()
+                touch_data={'item':item['id'],'step':step,'variant':variant,'created':stamp(t),'state':'pending','operation':operation,'expected':expected,'draft':json.dumps(draft),'signature':signature,'gmail_id':None,'thread_id':thread,'checks':None}
+                db.put_item('touch', f"{item['id']}:{step}", touch_data, state='pending', recipient_email=item['email'])
                 if step=='initial':arm_counts[variant]+=1
                 try:
                     sent=g.send(raw,thread)
-                    db.execute("UPDATE touches SET gmail_id=?,thread_id=? WHERE item=? AND step=?",(sent['id'],sent['threadId'],item['id'],step))
-                    db.commit()
+                    touch_data.update(gmail_id=sent['id'],thread_id=sent['threadId'])
+                    db.put_item('touch', f"{item['id']}:{step}", touch_data, state='pending', recipient_email=item['email'])
                     ok,m,checks=verify_effect(g,sent['id'],item,draft,operation,expected,thread)
                     if ok:
                         checks['gmailSentAt'] = stamp(datetime.fromtimestamp(int(m['internalDate'])/1000,timezone.utc))
-                    db.execute("UPDATE touches SET state=?,checks=? WHERE item=? AND step=?",('sent_verified' if ok else 'sent_unverified',json.dumps(checks),item['id'],step))
-                    db.commit()
-                    row.update(status='sent_verified' if ok else 'sent_unverified',gmailMessageId=sent['id'],gmailThreadId=sent['threadId'])
+                    new_state='sent_verified' if ok else 'sent_unverified'
+                    touch_data.update(state=new_state,checks=json.dumps(checks))
+                    db.put_item('touch', f"{item['id']}:{step}", touch_data, state=new_state, recipient_email=item['email'])
+                    row.update(status=new_state,gmailMessageId=sent['id'],gmailThreadId=sent['threadId'])
                     daily+=1;weekly+=1;sent_this_run+=1
                     if not ok:
                         unknown+=1
                 except Exception as e:
                     from outbound_sender_guard import SenderGuardBlocked
                     if isinstance(e,SenderGuardBlocked) and not e.write_attempted:
-                        # A proven pre-send refusal is not an ambiguous Gmail effect.
-                        db.execute("DELETE FROM touches WHERE item=? AND step=? AND state='pending' AND gmail_id IS NULL",(item['id'],step))
-                        db.commit()
+                        if touch_data.get('state')=='pending' and touch_data.get('gmail_id') is None:
+                            db.delete_item('touch', f"{item['id']}:{step}")
                         if step=='initial':arm_counts[variant]-=1
                         row.update(status='sender_preflight_blocked',blockingReasons=[str(e)])
                     else:
                         row.update(status='send_effect_unknown',errorType=type(e).__name__)
                         unknown+=1
         decision.append(row)
+    all_touches = db.list_items('touch')
+    all_replies = db.list_items('reply')
     counts={s:sum(x['status']==s for x in decision) for s in sorted({x['status'] for x in decision})}
-    funnel={k:db.execute("SELECT count(DISTINCT item) FROM replies WHERE kind=?",(kind,)).fetchone()[0] for k,kind in [('programmeRequestedCompanies','programme_requested'),('interestCompanies','qualified_interest'),('qualifiedNeedCompanies','qualified_need')]}
-    funnel['programmeDeliveredCompanies']=db.execute("SELECT count(DISTINCT item) FROM touches WHERE step='programme' AND state='sent_verified'").fetchone()[0]
-    # Scheduling and paid engagement require separate concrete evidence. A
-    # positive email or request for information never counts as a booking.
+    funnel={k:len({str(r['item']) for r in all_replies if (r.get('kind_value') or r.get('kind'))==kind}) for k,kind in [('programmeRequestedCompanies','programme_requested'),('interestCompanies','qualified_interest'),('qualifiedNeedCompanies','qualified_need')]}
+    funnel['programmeDeliveredCompanies']=len({str(x['item']) for x in all_touches if x.get('step')=='programme' and x.get('state')=='sent_verified'})
     funnel.update(meetingsConfirmed=None,conferencesBooked=None,bookingEvidenceAvailable=False)
-    report={'generatedAt':stamp(t),'ok':not danger and not unknown,'capabilityId':c['campaignId'],'campaignId':c['campaignId'],'status':'active' if c['activation']=='active' and not danger and not unknown else 'prepared_or_paused','externalSendsThisRun':counts.get('sent_verified',0),'verifiedSendsTotal':db.execute("SELECT count(*) FROM touches WHERE state='sent_verified'").fetchone()[0],'qualifiedCompanies':funnel['qualifiedNeedCompanies'] if copy_version else funnel['interestCompanies'],'counts':counts,'decisions':decision,'learning':learning,'summary':f'Scottish conference: {len(c["items"])} audience contacts, {counts.get("sent_verified",0)} verified sends this run; qualified responses drive learning','blockingReasons':(['unknown_gmail_effect'] if unknown else [])+(['complaint_or_delivery_failure'] if danger else []),'authorizationScopeSha256':c['authorization']['scopeSha256'],'simulation':not apply,'sender':SENDER,'audienceContacts':len(c['items']),'audienceCompanies':len({x['domain'] for x in c['items']}),'qualifiedAudienceContacts':sum(not eligible(x,proofs.get(x['email']),t) for x in c['items']),'qualifiedAudienceCompanies':len({x['domain'] for x in c['items'] if not eligible(x,proofs.get(x['email']),t)}),'dailyTouchCap':c['limits']['dailyTouches'],'weeklyTouchCap':c['limits']['weeklyTouches'],'nextBusinessWindow':'2026-10-01T09:00:00+01:00' if local.date().isoformat()<'2026-10-01' else None}
+    report={'generatedAt':stamp(t),'ok':not danger and not unknown,'capabilityId':c['campaignId'],'campaignId':c['campaignId'],'status':'active' if c['activation']=='active' and not danger and not unknown else 'prepared_or_paused','externalSendsThisRun':counts.get('sent_verified',0),'verifiedSendsTotal':sum(1 for x in all_touches if x.get('state')=='sent_verified'),'qualifiedCompanies':funnel['qualifiedNeedCompanies'] if copy_version else funnel['interestCompanies'],'counts':counts,'decisions':decision,'learning':learning,'summary':f'Scottish conference: {len(c["items"])} audience contacts, {counts.get("sent_verified",0)} verified sends this run; qualified responses drive learning','blockingReasons':(['unknown_gmail_effect'] if unknown else [])+(['complaint_or_delivery_failure'] if danger else []),'authorizationScopeSha256':c['authorization']['scopeSha256'],'simulation':not apply,'sender':SENDER,'audienceContacts':len(c['items']),'audienceCompanies':len({x['domain'] for x in c['items']}),'qualifiedAudienceContacts':sum(not eligible(x,proofs.get(x['email']),t) for x in c['items']),'qualifiedAudienceCompanies':len({x['domain'] for x in c['items'] if not eligible(x,proofs.get(x['email']),t)}),'dailyTouchCap':c['limits']['dailyTouches'],'weeklyTouchCap':c['limits']['weeklyTouches'],'nextBusinessWindow':'2026-10-01T09:00:00+01:00' if local.date().isoformat()<'2026-10-01' else None}
     report.update(commercialFunnel=funnel, copyVersion=copy_version or 'legacy')
     report.update(hourlyTouchCap=c['limits'].get('hourlyTouches'), minimumSendIntervalSeconds=c['limits'].get('minimumSendIntervalSeconds'), hourlyTouchesUsed=pacing(db,c['limits'],t)['hourlyTouchesUsed'], dailyTouchesUsed=daily, weeklyTouchesUsed=weekly)
     save(root/'campaign-last.json',report)
-    save(root/'qualified-leads.json',{'generatedAt':stamp(t),'items':[dict(x, contact=next(i for i in c['items'] if i['id']==x['item'])) for x in db.execute("SELECT * FROM replies WHERE kind=?", ('qualified_need' if copy_version else 'qualified_interest',))]})
-    db.close()
+    target_kind = 'qualified_need' if copy_version else 'qualified_interest'
+    save(root/'qualified-leads.json',{'generatedAt':stamp(t),'items':[dict(x, contact=next(i for i in c['items'] if i['id']==x['item'])) for x in all_replies if (x.get('kind_value') or x.get('kind'))==target_kind]})
+    if store is None:
+        db.close()
     return report
 
 def main():

@@ -1,0 +1,68 @@
+{
+  "schema_version": 2,
+  "slug": "sovereign-data-oss-4a",
+  "title": "Piste 4A Sovereign Data Client OSS Migration",
+  "project": "robinswood-agents",
+  "status": "completed",
+  "created_at": "2026-12-28T09:49:53.164Z",
+  "updated_at": "2026-12-28T09:54:23.466Z",
+  "spine_shared_paths": [],
+  "artifacts": {
+    "prd": "bmad/initiatives/sovereign-data-oss-4a/01-prd.md",
+    "architecture_spine": "bmad/initiatives/sovereign-data-oss-4a/02-architecture-spine.md",
+    "qa_report": "bmad/initiatives/sovereign-data-oss-4a/04-qa-report.md",
+    "adversarial_report": "bmad/initiatives/sovereign-data-oss-4a/03-adversarial-report.md"
+  },
+  "stories": [
+    {
+      "id": "story-01-sovereign-oss-4a",
+      "title": "Bibliothèque souveraine Python et migration scripts OSS audio/email",
+      "persona": "backend-chain",
+      "story_file": "bmad/initiatives/sovereign-data-oss-4a/stories/story-01-sovereign-oss-4a.md",
+      "paths": [
+        "ops/rbw-agents-oss/scripts/lib/rbw_sovereign_crypto.py",
+        "ops/rbw-agents-oss/scripts/lib/rbw_sovereign_data_client.py",
+        "ops/rbw-agents-oss/scripts/lib/sovereign_audio_ingest.py",
+        "ops/rbw-agents-oss/scripts/lib/approved_gmail_send.py",
+        "ops/rbw-agents-oss/scripts/lib/inbound_mail_gmail.py",
+        "ops/rbw-agents-oss/scripts/lib/inbound_mail_investigator.py",
+        "ops/rbw-agents-oss/scripts/drive_audio_transcription_autopilot.py",
+        "ops/rbw-agents-oss/scripts/drive_audio_transcription_autopilot.original.py",
+        "ops/rbw-agents-oss/scripts/inbound_mail_autonomy_engine.py",
+        "ops/rbw-agents-oss/scripts/triage_emails_real.py",
+        "ops/rbw-agents-oss/scripts/orion_next_missions_runner.py",
+        "ops/rbw-agents-oss/scripts/supplier_evidence_watcher.py",
+        "ops/rbw-agents-oss/scripts/robinswood_flow_reply_router.py",
+        "ops/rbw-agents-oss/scripts/robinswood_pme_hdf_reply_unsubscribe_loop.py",
+        "ops/rbw-agents-oss/scripts/inbound_email_sellsy_task_sync.mjs",
+        "ops/rbw-agents-oss/scripts/mail_autonomy_guard.py",
+        "ops/rbw-agents-oss/tests/test_sovereign_data_client.py"
+      ],
+      "reads": [],
+      "resources": [],
+      "status": "ready",
+      "summary": "Piste 4A done: sovereign data client (PG19, Orion :4103 REST+MCP SSE, SeaweedFS SigV4, Outbox), 13 OSS scripts pulled read-only, audio S3+PG19+outbox migrated (manifest opt-in), email readers defaulted to RBW_ALLOW_LEGACY_GMAIL_READ=0, Gmail writes isolated in approved_gmail_send.py. 16 py_compile OK, 12 unittest OK, 0 secret.",
+      "updated_at": "2026-12-28T09:52:58.080Z"
+    }
+  ],
+  "critical_gates": [
+    "crypto"
+  ],
+  "adversarial_verdict": {
+    "status": "PASS",
+    "gates": [
+      "crypto"
+    ],
+    "runner_receipts": [
+      {
+        "runner": "unittest",
+        "suite_path": "ops/rbw-agents-oss/tests/test_sovereign_data_property.py",
+        "exit_code": 0,
+        "duration_ms": 140,
+        "summary": "....\n----------------------------------------------------------------------\nRan 4 tests in 0.003s\n\nOK"
+      }
+    ],
+    "report_path": "bmad/initiatives/sovereign-data-oss-4a/03-adversarial-report.md",
+    "verified_at": "2026-12-28T09:54:23.183Z"
+  }
+}

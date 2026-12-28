@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Evergreen French press / SME / mid-market campaigns with evidence-based learning."""
 from __future__ import annotations
-import argparse, base64, fcntl, hashlib, html, ipaddress, json, re, socket, sqlite3, sys, unicodedata
+import argparse, base64, fcntl, hashlib, html, ipaddress, json, re, socket, unicodedata
 from datetime import datetime, timedelta, timezone
 from email import policy as email_policy
 from email.parser import BytesParser
@@ -12,6 +12,8 @@ import scotland_executive_conference_october as transport
 import evergreen_sender_pilot as sender_pilot
 from email.message import EmailMessage
 import evergreen_queue_continuity as continuity
+from lib.rbw_campaign_pg_adapter import CampaignStateStore, default_sovereign_client, email_sha256, find_gmail_artifact_by_id, open_campaign_store, search_gmail_artifacts
+from lib.rbw_pg_state_store import allow_legacy_gmail_read, legacy_sqlite_read_import_enabled, load_legacy_sqlite_rows_readonly
 
 WS=Path('/home/craft/.craft-agent/workspaces/my-workspace-2')
 OPS=WS/'campaigns/ops'
@@ -67,17 +69,21 @@ def contract(path=POLICY):
 def in_window(t,c):
  x=t.astimezone(ZoneInfo(c['timezone']));h=x.strftime('%H:%M')
  return x.weekday()<5 and any(a<=h<b for a,b in c['windows'])
-def db_open(root):
- root.mkdir(parents=True,exist_ok=True);db=sqlite3.connect(root/'campaign-state.sqlite3');db.row_factory=sqlite3.Row
- db.executescript("""
- CREATE TABLE IF NOT EXISTS candidates(email TEXT PRIMARY KEY,lane TEXT,account TEXT,payload TEXT,proof TEXT,checked TEXT,reason TEXT);
- CREATE TABLE IF NOT EXISTS touches(operation TEXT PRIMARY KEY,email TEXT,lane TEXT,step TEXT,variant TEXT,copy_version TEXT,created TEXT,state TEXT,raw TEXT,expected TEXT,subject TEXT,gmail_id TEXT,thread TEXT,checks TEXT);
- CREATE UNIQUE INDEX IF NOT EXISTS touch_unique ON touches(email,step);
- CREATE TABLE IF NOT EXISTS replies(message_id TEXT PRIMARY KEY,email TEXT,lane TEXT,kind TEXT,observed TEXT,evidence TEXT);
- CREATE TABLE IF NOT EXISTS legacy(email TEXT PRIMARY KEY,campaign TEXT,message_id TEXT,subject TEXT,state TEXT);
- CREATE TABLE IF NOT EXISTS research(siren TEXT PRIMARY KEY,payload TEXT,checked TEXT,reason TEXT);
- CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT);
- """);db.commit();sender_pilot.ensure_schema(db,root);continuity.ensure_schema(db,root);return db
+def db_open(root, *, store=None):
+ root.mkdir(parents=True,exist_ok=True)
+ db=open_campaign_store(campaign='robinswood-evergreen-france',namespace='evergreen',store=store)
+ sender_pilot.ensure_schema(db,root);continuity.ensure_schema(db,root)
+ return db
+def import_legacy_sqlite_readonly(db: CampaignStateStore, sqlite_path: Path) -> dict[str, int]:
+ if not legacy_sqlite_read_import_enabled():return {}
+ mapping=[('candidates','candidate',lambda r:email_sha256(str(r['email']))),('touches','touch',lambda r:str(r['operation'])),('replies','reply',lambda r:str(r['message_id'])),('legacy','legacy',lambda r:email_sha256(str(r['email']))),('research','research',lambda r:str(r['siren'])),('metadata','metadata',lambda r:str(r['key'])),('sender_bindings','sender_binding',lambda r:str(r['account'])),('historical_threads','historical_thread',lambda r:email_sha256(str(r['email'])))]
+ counts={}
+ for tbl,kind,key_fn in mapping:
+  try:rows=load_legacy_sqlite_rows_readonly(sqlite_path,f'SELECT * FROM {tbl}')
+  except Exception:rows=[]
+  for r in rows:db.put_item(kind,key_fn(r),r,state=str(r.get('state') or r.get('status') or r.get('reason') or r.get('kind') or 'active'),recipient_email=str(r['email']) if r.get('email') else None)
+  counts[tbl]=len(rows)
+ return counts
 def suppressed(root=OPS.parent):
  obj=read(root/'contact-suppression.json');out=set()
  for k in ['records','blockedRecipients','items']:
@@ -91,9 +97,10 @@ def suppress(email,kind,message_id,path=OPS.parent/'contact-suppression.json'):
   if email not in suppressed(path.parent):
    obj.setdefault('records',[]).append({'email':email,'active':True,'status':'do_not_contact','reason':kind,'sourceGmailMessageId':message_id,'createdAt':stamp(now()),'campaignId':'robinswood-evergreen-france'})
    obj['updatedAt']=stamp(now());save(path,obj)
-def append_legacy(db,row):
+def append_legacy(db: CampaignStateStore, row):
  email=str(row.get('email') or row.get('recipientEmail','')).lower()
- if email:db.execute('INSERT OR IGNORE INTO legacy VALUES(?,?,?,?,?)',(email,row.get('campaignId','legacy'),row.get('gmailMessageId') or row.get('gmail_id'),row.get('subject'),row.get('status') or row.get('event','prior_contact')))
+ if email:
+  db.put_item_if_absent('legacy',email_sha256(email),{'email':email,'campaign':row.get('campaignId','legacy'),'message_id':row.get('gmailMessageId') or row.get('gmail_id'),'subject':row.get('subject'),'state':row.get('status') or row.get('event','prior_contact')},state=str(row.get('status') or row.get('event','prior_contact')),recipient_email=email)
 def import_reserves(db,ops=OPS,cfg=Path('/srv/rbw-agents-oss/config')):
  # Historical contacts and operator holds never become a new cold contact.
  for name in ['robinswood-media-authority-2026-ledger.jsonl','robinswood-pme-hdf-audited-mailer-ledger.jsonl','robinswood-pme-hdf-audited-dispatch-ledger.jsonl','robinswood-flow-email-ledger.jsonl']:
@@ -134,21 +141,21 @@ def import_reserves(db,ops=OPS,cfg=Path('/srv/rbw-agents-oss/config')):
   put_candidate(db,{'email':email,'name':x.get('contactName',''),'company':x.get('media',''),'lane':'presse','domain':domain,
    'sourceUrls':[url if url.startswith('https://') and (parse.urlparse(url).hostname or '').removeprefix('www.')==domain.removeprefix('www.') else 'https://'+domain+'/'],'discoverySource':url,
    'topic':'IA et décisions des dirigeants PME/ETI','fitScore':x.get('qualityScore',0),'segment':'journalist','emailVerification':x.get('emailVerification',{})})
- db.commit()
-def put_candidate(db,c):
+def put_candidate(db: CampaignStateStore, c):
  if c['lane'] not in LANES:return
  account=c.get('siren') or c.get('company','').lower() or c['domain']
- existing=db.execute('SELECT payload FROM candidates WHERE email=?',(c['email'],)).fetchone()
+ existing=db.get_item('candidate',email_sha256(c['email']))
  if existing:
-  old=json.loads(existing['payload'])
+  old=json.loads(str(existing['payload']))
   if old.get('name')!=c.get('name') or old.get('company')!=c.get('company'):return
   repaired=bool(old.get('sourceUrls') and not old['sourceUrls'][0].startswith('https://') and c.get('sourceUrls') and c['sourceUrls'][0].startswith('https://'))
   verification=c.get('emailVerification')
   if repaired or (verification and verification!=old.get('emailVerification')):
    if repaired:old['sourceUrls']=c['sourceUrls'];old['discoverySource']=c.get('discoverySource')
    if verification:old['emailVerification']=verification
-   db.execute('UPDATE candidates SET payload=?,checked=NULL,proof=NULL,reason=? WHERE email=?',(json.dumps(old,ensure_ascii=False),'primary_source_or_delivery_evidence_refreshed',c['email']))
- else:db.execute('INSERT INTO candidates VALUES(?,?,?,?,?,?,?)',(c['email'],c['lane'],account,json.dumps(c,ensure_ascii=False),None,None,'needs_primary_requalification'))
+   db.put_item('candidate',email_sha256(c['email']),{**existing,'payload':json.dumps(old,ensure_ascii=False),'checked':None,'proof':None,'reason':'primary_source_or_delivery_evidence_refreshed'},state='primary_source_or_delivery_evidence_refreshed',campaign=IDS[c['lane']],recipient_email=c['email'])
+ else:
+  db.put_item('candidate',email_sha256(c['email']),{'email':c['email'],'lane':c['lane'],'account':account,'payload':json.dumps(c,ensure_ascii=False),'proof':None,'checked':None,'reason':'needs_primary_requalification'},state='needs_primary_requalification',campaign=IDS[c['lane']],recipient_email=c['email'])
 def safe_url(url):
  u=parse.urlparse(url)
  if u.scheme!='https' or u.username or u.password or u.port not in (None,443):raise ValueError('unsafe_source_url')
@@ -295,19 +302,32 @@ def refresh_proof(c,t,fetch_page=public_page,get_json=None,ops=OPS):
    registryUrl=url,registrySha256=digest(row),category=category,lane=lane,employeeLowerBound=lower,employeeYear=row.get('annee_tranche_effectif_salarie'),
    verifiedRole=role.get('qualite') if role else None,mandateBasis=role.get('basis','current_registry') if role else None,mandateSource=role.get('sourceUrl',url) if role else None,budgetConfirmed=False)
  return proof
-def research(db,t,batch=4,lane=None):
+def research(db: CampaignStateStore, t, batch=4, lane=None):
  q=continuity.policy()
- rows=db.execute("SELECT * FROM candidates WHERE (checked IS NULL OR checked<? OR (? AND COALESCE(json_extract(proof,'$.ok'),0)!=1 AND checked<?)) AND (? IS NULL OR lane=?) AND (email NOT IN(SELECT email FROM legacy) OR (? AND email IN(SELECT email FROM historical_threads WHERE status='eligible'))) ORDER BY checked IS NOT NULL,checked,email LIMIT ?", (stamp(t-timedelta(days=7)),bool(q),stamp(t-timedelta(hours=q['failedProofRetryHours'] if q else 168)),lane,lane,bool(q),batch)).fetchall()
+ week_cutoff=stamp(t-timedelta(days=7));retry_cutoff=stamp(t-timedelta(hours=q['failedProofRetryHours'] if q else 168))
+ legacy_emails={str(x['email']) for x in db.list_items('legacy')}
+ eligible_hist={str(x['email']) for x in db.list_items('historical_thread') if x.get('status')=='eligible'}
+ rows=[]
+ for r in db.list_items('candidate'):
+  if lane is not None and r.get('lane')!=lane:continue
+  email_val=str(r['email'])
+  if email_val in legacy_emails and not (q and email_val in eligible_hist):continue
+  checked=r.get('checked')
+  proof_ok=False
+  if r.get('proof'):
+   try:proof_ok=bool(json.loads(str(r['proof'])).get('ok'))
+   except Exception:proof_ok=False
+  if checked is None or str(checked)<week_cutoff or (bool(q) and not proof_ok and str(checked)<retry_cutoff):rows.append(r)
+ rows.sort(key=lambda r:(r.get('checked') is not None,str(r.get('checked') or ''),str(r['email'])))
  counts={}
- for r in rows:
-  c=json.loads(r['payload']);proof=refresh_proof(c,t)
-  lane=proof.get('lane',r['lane']);c['lane']=lane
-  db.execute('UPDATE candidates SET lane=?,account=?,payload=?,proof=?,checked=?,reason=? WHERE email=?',(lane,c.get('siren') or r['account'],json.dumps(c,ensure_ascii=False),json.dumps(proof,ensure_ascii=False),stamp(t),proof['reason'],r['email']))
+ for r in rows[:batch]:
+  c=json.loads(str(r['payload']));proof=refresh_proof(c,t)
+  new_lane=str(proof.get('lane',r['lane']));c['lane']=new_lane
+  db.put_item('candidate',email_sha256(str(r['email'])),{'email':r['email'],'lane':new_lane,'account':c.get('siren') or r['account'],'payload':json.dumps(c,ensure_ascii=False),'proof':json.dumps(proof,ensure_ascii=False),'checked':stamp(t),'reason':proof['reason']},state=str(proof['reason']),campaign=IDS[new_lane],recipient_email=str(r['email']))
   counts[proof['reason']]=counts.get(proof['reason'],0)+1
- db.commit();return counts
-def reserve_national(db,t,lane):
- # INSEE/RNE company reserve is separate from qualified contacts, and includes all France.
- key='registry_page_'+lane;old=db.execute('SELECT value FROM metadata WHERE key=?',(key,)).fetchone();page=int(old['value']) if old else 1
+ return counts
+def reserve_national(db: CampaignStateStore, t, lane):
+ key='registry_page_'+lane;old=db.get_metadata(key);page=int(old) if old else 1
  url='https://recherche-entreprises.api.gouv.fr/search?'+parse.urlencode({'categorie_entreprise':'ETI' if lane=='eti' else 'PME','etat_administratif':'A','statut_diffusion':'O','tranche_effectif_salarie':','.join(EMPLOYEES),'per_page':25,'page':page})
  data=json.loads(fetch(url)[0]);added=0
  for r in data.get('results',[]):
@@ -315,19 +335,20 @@ def reserve_national(db,t,lane):
   public={k:r.get(k) for k in ['siren','nom_complet','tranche_effectif_salarie','annee_tranche_effectif_salarie','categorie_entreprise','activite_principale','siege']}
   public['leaders']=[{k:x.get(k) for k in ['nom','prenoms','qualite']} for x in r['dirigeants'] if ROLE.search(x.get('qualite',''))]
   if not public['leaders']:continue
-  public['sourceUrl']=url;before=db.total_changes
-  db.execute('INSERT OR IGNORE INTO research VALUES(?,?,?,?)',(r['siren'],json.dumps(public,ensure_ascii=False),stamp(t),'needs_official_domain_and_exact_contact'))
-  added+=db.total_changes-before
- db.execute('INSERT OR REPLACE INTO metadata VALUES(?,?)',(key,str(page+1 if page<data.get('total_pages',1) else 1)));db.commit();return added
+  public['sourceUrl']=url
+  if db.put_item_if_absent('research',str(r['siren']),{'siren':r['siren'],'payload':json.dumps(public,ensure_ascii=False),'checked':stamp(t),'reason':'needs_official_domain_and_exact_contact'},state='needs_official_domain_and_exact_contact'):
+   added+=1
+ db.set_metadata(key,str(page+1 if page<data.get('total_pages',1) else 1));return added
 def business_days(a,b):
  d=a.astimezone(ZoneInfo('Europe/Paris')).date();end=b.astimezone(ZoneInfo('Europe/Paris')).date();n=0
  while d<end:
   d+=timedelta(days=1);n+=d.weekday()<5
  return n
-def learning(db,lane,t,c,sender=None,strategy=None):
+def learning(db: CampaignStateStore, lane, t, c, sender=None, strategy=None):
  out={}
+ all_touches=db.list_items('touch');all_replies=db.list_items('reply')
  for v in ['A','B']:
-  rows=db.execute("SELECT * FROM touches WHERE lane=? AND step='initial' AND state='verified' AND variant=? AND copy_version=?",(lane,v,c['copyVersion'])).fetchall()
+  rows=[x for x in all_touches if x.get('lane')==lane and x.get('step')=='initial' and x.get('state')=='verified' and x.get('variant')==v and x.get('copy_version')==c['copyVersion']]
   if sender is not None:
    matched=[]
    for row in rows:
@@ -335,8 +356,9 @@ def learning(db,lane,t,c,sender=None,strategy=None):
     except Exception:continue
     if identity==(sender,strategy):matched.append(row)
    rows=matched
-  matured={r['email'] for r in rows if business_days(dt(r['created']),t)>=5}
-  successes={r['email'] for r in db.execute("SELECT * FROM replies WHERE lane=? AND kind=?",(lane,'editorial_request' if lane=='presse' else 'qualified_need'))}&matured
+  matured={str(r['email']) for r in rows if business_days(dt(str(r['created'])),t)>=5}
+  target_kind='editorial_request' if lane=='presse' else 'qualified_need'
+  successes={str(r['email']) for r in all_replies if r.get('lane')==lane and r.get('kind')==target_kind}&matured
   out[v]={'matured':len(matured),'qualified':len(successes),'posterior':(1+len(successes))/(2+len(matured))}
  enough=all(x['matured']>=8 for x in out.values()) and sum(x['qualified'] for x in out.values())>=3
  winner=max(out,key=lambda v:out[v]['posterior']) if enough and abs(out['A']['posterior']-out['B']['posterior'])>=.1 else None
@@ -372,8 +394,17 @@ def draft(c,v,step='initial',subject=None):
  text+='\n\nVotre adresse professionnelle provient de sources publiques en lien avec votre activité. Source : '+c['sourceUrls'][0]+'\nInformations et droits sur vos données : https://robinswood.io/confidentialite — contact : thibault@robinswood.io. Pour ne plus recevoir de message, répondez simplement « STOP » ; l’opposition est gratuite et prise en compte automatiquement.'
  return {'subject':subject or title,'body':text}
 
-def discover_company(db,t,fetch_page=public_page,lane=None,retry_hours=168):
- r=db.execute("SELECT * FROM research WHERE (? IS NULL OR json_extract(payload,'$.categorie_entreprise')=?) AND (reason='needs_official_domain_and_exact_contact' OR (checked<? AND reason IN ('official_domain_or_public_executive_email_not_found','public_discovery_unavailable_backoff'))) ORDER BY checked,siren LIMIT 1",(lane,'PME' if lane=='pme' else 'ETI',stamp(t-timedelta(hours=retry_hours)))).fetchone()
+def discover_company(db: CampaignStateStore, t, fetch_page=public_page, lane=None, retry_hours=168):
+ cutoff=stamp(t-timedelta(hours=retry_hours));target_cat='PME' if lane=='pme' else 'ETI'
+ cands=[]
+ for row in db.list_items('research'):
+  p=json.loads(str(row['payload']))
+  if lane is not None and p.get('categorie_entreprise')!=target_cat:continue
+  reason_val=str(row.get('reason',''));checked_val=str(row.get('checked',''))
+  if reason_val=='needs_official_domain_and_exact_contact' or (checked_val<cutoff and reason_val in ('official_domain_or_public_executive_email_not_found','public_discovery_unavailable_backoff')):
+   cands.append(row)
+ cands.sort(key=lambda x:(str(x.get('checked','')),str(x.get('siren',''))))
+ r=cands[0] if cands else None
  if not r:return {'checked':0,'addedContacts':0}
  item=json.loads(r['payload']);query=item['nom_complet']+' '+r['siren']+' site officiel'
  added=0;reason='official_domain_or_public_executive_email_not_found'
@@ -422,10 +453,12 @@ def discover_company(db,t,fetch_page=public_page,lane=None,retry_hours=168):
      c={'email':email,'name':leader['prenoms']+' '+leader['nom'],'company':item['nom_complet'],'siren':r['siren'],'domain':domain,
       'lane':'eti' if item['categorie_entreprise']=='ETI' else 'pme','sourceUrls':[p['url'] for p in pages],
       'topic':'les validations, les documents et le passage entre équipes'}
-     before=db.total_changes;put_candidate(db,c);added+=db.total_changes-before
+     had=db.get_item('candidate',email_sha256(email)) is not None
+     put_candidate(db,c)
+     if not had and db.get_item('candidate',email_sha256(email)) is not None:added+=1
    if added:reason='public_exact_contacts_discovered';break
  except Exception:reason='public_discovery_unavailable_backoff'
- db.execute('UPDATE research SET checked=?,reason=? WHERE siren=?',(stamp(t),reason,r['siren']));db.commit()
+ db.put_item('research',str(r['siren']),{**r,'checked':stamp(t),'reason':reason},state=reason)
  return {'checked':1,'addedContacts':added,'reason':reason}
 
 class Gateway(transport.Gateway):
@@ -477,82 +510,100 @@ def new_reply_text(m):
   lines.append(l)
  out=dict(m);out['payload']={'headers':m.get('payload',{}).get('headers',[]),'mimeType':'text/plain','body':{'data':base64.urlsafe_b64encode('\n'.join(lines).encode()).decode()}};out['snippet']=''
  return out
-def reply_scan(db,gateway,lane,t):
+def reply_scan(db: CampaignStateStore, gateway, lane, t, *, sovereign_client=None):
  done=0
- for r in db.execute("SELECT * FROM touches WHERE lane=? AND state='verified' AND (step='initial' OR (step='followup' AND email IN(SELECT email FROM historical_threads))) ORDER BY created DESC LIMIT 120",(lane,)).fetchall():
-  thread=gateway.call('/threads/'+r['thread']+'?format=full')
-  for m in thread.get('messages',[]):
+ sov=None if allow_legacy_gmail_read() else default_sovereign_client(sovereign_client)
+ hist_emails={str(x['email']) for x in db.list_items('historical_thread')}
+ scan_rows=[x for x in db.list_items('touch') if x.get('lane')==lane and x.get('state')=='verified' and (x.get('step')=='initial' or (x.get('step')=='followup' and str(x.get('email')) in hist_emails))]
+ scan_rows.sort(key=lambda x:str(x.get('created','')),reverse=True)
+ for r in scan_rows[:120]:
+  messages=search_gmail_artifacts(sov,str(r['email']),limit=50) if sov is not None else gateway.call('/threads/'+str(r['thread'])+'?format=full').get('messages',[])
+  for m in messages:
    froms=transport.addresses(transport.header(m,'From'))
-   if 'SENT' in m.get('labelIds',[]) or any(s in froms for s in [sender_pilot.PRIMARY,sender_pilot.ROBB]) or db.execute('SELECT 1 FROM replies WHERE message_id=?',(m['id'],)).fetchone():continue
-   # Only a reply from the exact recipient or a delivery failure may act on that contact.
+   if 'SENT' in m.get('labelIds',[]) or any(s in froms for s in [sender_pilot.PRIMARY,sender_pilot.ROBB]) or db.get_item('reply',str(m['id'])) is not None:continue
    kind=classify_reply(new_reply_text(m),lane)
-   if int(m.get('internalDate',0))<=dt(r['created']).timestamp()*1000:continue
+   if int(m.get('internalDate',0))<=dt(str(r['created'])).timestamp()*1000:continue
    if froms!=[r['email']] and kind!='bounce':continue
    sender,_=sender_pilot.touch_identity(r)
-   if kind not in ['bounce','opposition','complaint'] and (m.get('threadId')!=r['thread'] or sender not in transport.addresses(transport.header(m,'To'))+transport.addresses(transport.header(m,'Cc'))):continue
-   evidence={'gmailMessageId':m['id'],'threadId':r['thread'],'sourceTextSha256':hashlib.sha256(transport.plain(new_reply_text(m)['payload']).encode()).hexdigest(),'verifiedFrom':froms}
-   db.execute('INSERT OR IGNORE INTO replies VALUES(?,?,?,?,?,?)',(m['id'],r['email'],lane,kind,stamp(t),json.dumps(evidence)))
-   if kind in ['opposition','complaint','bounce']:suppress(r['email'],kind,m['id'])
-   done+=1
+   if kind not in ['bounce','opposition','complaint'] and (m.get('threadId')!=r.get('thread') or sender not in transport.addresses(transport.header(m,'To'))+transport.addresses(transport.header(m,'Cc'))):continue
+   evidence={'gmailMessageId':m['id'],'threadId':r.get('thread'),'sourceTextSha256':hashlib.sha256(transport.plain(new_reply_text(m)['payload']).encode()).hexdigest(),'verifiedFrom':froms}
+   if db.put_item_if_absent('reply',str(m['id']),{'message_id':m['id'],'email':r['email'],'lane':lane,'kind':kind,'observed':stamp(t),'evidence':json.dumps(evidence)},state=kind,campaign=IDS[lane],recipient_email=str(r['email'])):
+    if kind in ['opposition','complaint','bounce']:suppress(str(r['email']),kind,str(m['id']))
+    done+=1
 
- for ref in gateway.search('in:anywhere (from:mailer-daemon OR from:postmaster) newer_than:14d'):
-  if db.execute('SELECT 1 FROM replies WHERE message_id=?',(ref['id'],)).fetchone():continue
-  m=gateway.get(ref['id']);content=transport.plain(m.get('payload',{}))+' '+m.get('snippet','')
+ bounce_refs=search_gmail_artifacts(sov,'mailer-daemon postmaster',limit=50) if sov is not None else gateway.search('in:anywhere (from:mailer-daemon OR from:postmaster) newer_than:14d')
+ matches_emails=list({str(x['email']) for x in db.list_items('touch') if x.get('lane')==lane and x.get('state')=='verified'})
+ for ref in bounce_refs:
+  mid=str(ref['id'])
+  if db.get_item('reply',mid) is not None:continue
+  m=ref if sov is not None else gateway.get(mid)
+  content=transport.plain(m.get('payload',{}))+' '+str(m.get('snippet',''))
   found={x.lower() for x in EMAIL.findall(content)}
-  matches=db.execute("SELECT DISTINCT email FROM touches WHERE lane=? AND state='verified'",(lane,)).fetchall()
-  for target in matches:
-   if target['email'] not in found:continue
-   evidence={'gmailMessageId':m['id'],'threadId':m.get('threadId'),'exactFailedRecipient':target['email']}
-   db.execute('INSERT OR IGNORE INTO replies VALUES(?,?,?,?,?,?)',(m['id'],target['email'],lane,'bounce',stamp(t),json.dumps(evidence)))
-   suppress(target['email'],'bounce',m['id']);done+=1
- db.commit();return done
+  for target_email in matches_emails:
+   if target_email not in found:continue
+   evidence={'gmailMessageId':mid,'threadId':m.get('threadId'),'exactFailedRecipient':target_email}
+   if db.put_item_if_absent('reply',mid,{'message_id':mid,'email':target_email,'lane':lane,'kind':'bounce','observed':stamp(t),'evidence':json.dumps(evidence)},state='bounce',campaign=IDS[lane],recipient_email=target_email):
+    suppress(target_email,'bounce',mid);done+=1
+ return done
 def observe_historical_negative(row,message):
  if 'SENT' in message.get('labelIds',[]):return
  kind=classify_reply(new_reply_text(message),'presse')
  if kind not in ['opposition','complaint','bounce']:return
  sender=transport.addresses(transport.header(message,'From'))
  if sender!=[row['email']] and (kind!='bounce' or row['email'].lower() not in transport.plain(message.get('payload',{})).lower()):return
- # Historical negatives suppress globally without contaminating new-cohort metrics.
  suppress(row['email'],kind,message['id'])
-def recover_pending(db,gateway):
- for r in db.execute("SELECT * FROM touches WHERE state!='verified'").fetchall():
-  matches=gateway.search('in:sent rfc822msgid:'+r['operation']+'@robinswood.io')
-  if len(matches)!=1:raise RuntimeError('unresolved_campaign_effect')
+def recover_pending(db: CampaignStateStore, gateway, *, sovereign_client=None):
+ sov=None if allow_legacy_gmail_read() else default_sovereign_client(sovereign_client)
+ for r in [x for x in db.list_items('touch') if x.get('state')!='verified']:
+  op=str(r['operation'])
+  if sov is not None:
+   hits=search_gmail_artifacts(sov,'rfc822msgid:'+op+'@robinswood.io',limit=10)
+   matches=[h for h in hits if transport.header(h,'X-RBW-Operation')==op or transport.header(h,'Message-ID')=='<'+op+'@robinswood.io>']
+   if len(matches)!=1:raise RuntimeError('unresolved_campaign_effect')
+   m=matches[0]
+  else:
+   found=gateway.search('in:sent rfc822msgid:'+op+'@robinswood.io')
+   if len(found)!=1:raise RuntimeError('unresolved_campaign_effect')
+   m=gateway.get(found[0]['id'])
   from outbound_sender_guard import verify
-  m=gateway.get(matches[0]['id']);ok,checks=verify(m,r['raw'],r['thread'])
+  ok,checks=verify(m,str(r['raw']),r.get('thread'))
   if not ok:raise RuntimeError('campaign_effect_verification_failed')
-  db.execute("UPDATE touches SET state='verified',gmail_id=?,thread=?,checks=? WHERE operation=?",(m['id'],m['threadId'],json.dumps(checks),r['operation']));db.commit()
-def next_item(db,lane,t,c):
+  db.put_item('touch',op,{**r,'state':'verified','gmail_id':m['id'],'thread':m['threadId'],'checks':json.dumps(checks)},state='verified',campaign=IDS[str(r['lane'])],recipient_email=str(r['email']))
+def next_item(db: CampaignStateStore, lane, t, c):
  exclusions=suppressed();learn=learning(db,lane,t,c);cap=lane_capacity(db,lane,t,c)[1]
- def available(row,step):
-  return sender_pilot.plan(db,row,step,c,t,cap)[0] is not None
- # Explicit requests take precedence; every reply/followup consumes the same caps.
- for r in db.execute("SELECT DISTINCT email FROM replies WHERE lane=? AND kind IN ('interest','qualified_need','editorial_request')",(lane,)):
-  sent=db.execute("SELECT 1 FROM touches WHERE email=? AND step='reply'",(r['email'],)).fetchone()
-  row=db.execute('SELECT * FROM candidates WHERE email=?',(r['email'],)).fetchone()
-  if not sent and row and r['email'] not in exclusions and available(row,'reply'):return row,'reply',learn
+ all_touches=db.list_items('touch');all_replies=db.list_items('reply');all_cands=db.list_items('candidate')
+ cands_by_email={str(x['email']):x for x in all_cands}
+ legacy_emails={str(x['email']) for x in db.list_items('legacy')}
+ touched_accounts={str(cands_by_email[str(x['email'])]['account']) for x in all_touches if str(x['email']) in cands_by_email}
+ def available(row,step):return sender_pilot.plan(db,row,step,c,t,cap)[0] is not None
+ for em in list(dict.fromkeys(str(r['email']) for r in all_replies if r.get('lane')==lane and r.get('kind') in ('interest','qualified_need','editorial_request'))):
+  sent=any(x.get('email')==em and x.get('step')=='reply' for x in all_touches)
+  row=cands_by_email.get(em)
+  if not sent and row and em not in exclusions and available(row,'reply'):return row,'reply',learn
  q=continuity.policy()
- rows=db.execute("SELECT * FROM candidates WHERE lane=? AND proof IS NOT NULL ORDER BY CASE WHEN email IN(SELECT email FROM touches WHERE step='initial') OR email IN(SELECT email FROM historical_threads WHERE status='eligible') THEN 0 ELSE 1 END,email",(lane,)).fetchall()
+ initial_emails={str(x['email']) for x in all_touches if x.get('step')=='initial'}
+ hist_emails={str(x['email']) for x in db.list_items('historical_thread') if x.get('status')=='eligible'}
+ rows=[x for x in all_cands if x.get('lane')==lane and x.get('proof') is not None]
+ rows.sort(key=lambda x:(0 if str(x['email']) in initial_emails or str(x['email']) in hist_emails else 1,str(x['email'])))
  for r in rows:
-  historical=continuity.historical_parent(db,r['email']) if q else None
-  if r['email'] in exclusions or delivery_blocker(json.loads(r['payload']),t) or (not historical and db.execute('SELECT 1 FROM legacy WHERE email=?',(r['email'],)).fetchone()):continue
-  proof=json.loads(r['proof'])
+  em=str(r['email']);historical=continuity.historical_parent(db,em) if q else None
+  if em in exclusions or delivery_blocker(json.loads(str(r['payload'])),t) or (not historical and em in legacy_emails):continue
+  proof=json.loads(str(r['proof']))
   if not proof.get('ok') or not 0<=(t-dt(proof['checkedAt'])).total_seconds()<c['proofMaxAgeDays']*86400:continue
-  touches=db.execute('SELECT * FROM touches WHERE email=? ORDER BY created',(r['email'],)).fetchall()
-  if historical and not db.execute("SELECT 1 FROM touches WHERE email=? AND step='followup'",(r['email'],)).fetchone():
-   if db.execute('SELECT 1 FROM touches JOIN candidates ON candidates.email=touches.email WHERE candidates.account=?',(r['account'],)).fetchone():continue
+  touches=sorted([x for x in all_touches if x.get('email')==em],key=lambda x:str(x.get('created','')))
+  if historical and not any(x.get('step')=='followup' for x in touches):
+   if str(r['account']) in touched_accounts:continue
    if available(r,'followup'):return r,'followup',learn
    continue
   if not touches:
-   if db.execute('SELECT 1 FROM touches JOIN candidates ON candidates.email=touches.email WHERE candidates.account=?',(r['account'],)).fetchone():continue
+   if str(r['account']) in touched_accounts:continue
    if available(r,'initial'):return r,'initial',learn
    continue
-  initial=next((x for x in touches if x['step']=='initial'),None)
-  replied=db.execute('SELECT 1 FROM replies WHERE email=?',(r['email'],)).fetchone()
-  if initial and not replied and len(touches)<c['maxTouchesWithoutReply'] and business_days(dt(initial['created']),t)>=10 and available(r,'followup'):return r,'followup',learn
+  initial=next((x for x in touches if x.get('step')=='initial'),None)
+  replied=any(x.get('email')==em for x in all_replies)
+  if initial and not replied and len(touches)<c['maxTouchesWithoutReply'] and business_days(dt(str(initial['created'])),t)>=10 and available(r,'followup'):return r,'followup',learn
  return None,None,learn
-def portfolio_ramp(db,t,c,predecessor_root=None):
- """Read current authorised expiry and durable effects; a pause is never completion."""
+def portfolio_ramp(db: CampaignStateStore, t, c, predecessor_root=None):
  r=c.get('postScotlandRamp')
  info={'phase':'predecessor_active','dailyCap':None,'weeklyCap':None,'reason':'no_post_scotland_authorization'}
  if not r:return info
@@ -563,88 +614,85 @@ def portfolio_ramp(db,t,c,predecessor_root=None):
   info.update(predecessorCampaignId=sc['campaignId'],predecessorLastOutboundDate=end,
    predecessorScopeSha256=sc['authorization']['scopeSha256'],reason='awaiting_authorized_predecessor_expiry')
   if local.date().isoformat()<=end:return info
-  with sqlite3.connect('file:'+str(predecessor_root/'campaign-state.sqlite3')+'?mode=ro',uri=True) as prior:
-   unknown=prior.execute("SELECT count(*) FROM touches WHERE state IS NULL OR state!='sent_verified'").fetchone()[0]
-   adverse=prior.execute("SELECT count(*) FROM replies WHERE kind IN ('bounce','complaint','delivery_failure')").fetchone()[0]
-   info.update(predecessorUnknownEffects=unknown,predecessorAdverseSignals=adverse)
-   if unknown or adverse:
-    info['reason']='predecessor_unknown_effect' if unknown else 'predecessor_adverse_signal_requires_review';return info
- except Exception as e:
-  info['reason']='predecessor_completion_unproven:'+type(e).__name__;return info
- effects=db.execute('SELECT * FROM touches').fetchall()
- if any(x['state']!='verified' for x in effects):
-  info.update(phase='blocked',reason='portfolio_unknown_gmail_effect');return info
+  prior_store=open_campaign_store(campaign=sc['campaignId'],namespace='scotland',store=db.backend)
+  prior_touches=prior_store.list_items('touch')
+  prior_replies=prior_store.list_items('reply')
+  if not prior_touches and not prior_replies and legacy_sqlite_read_import_enabled():
+   sq=predecessor_root/'campaign-state.sqlite3'
+   prior_touches,prior_replies=load_legacy_sqlite_rows_readonly(sq,'SELECT * FROM touches'),load_legacy_sqlite_rows_readonly(sq,'SELECT * FROM replies')
+  unknown=sum(1 for x in prior_touches if not x.get('state') or x.get('state')!='sent_verified')
+  adverse=sum(1 for x in prior_replies if (x.get('kind_value') or x.get('kind')) in ('bounce','complaint','delivery_failure'))
+  info.update(predecessorUnknownEffects=unknown,predecessorAdverseSignals=adverse)
+  if unknown or adverse:info['reason']='predecessor_unknown_effect' if unknown else 'predecessor_adverse_signal_requires_review';return info
+ except Exception as e:info['reason']='predecessor_completion_unproven:'+type(e).__name__;return info
+ effects=db.list_items('touch')
+ if any(x.get('state')!='verified' for x in effects):info.update(phase='blocked',reason='portfolio_unknown_gmail_effect');return info
  day=t.astimezone(ZoneInfo(c['timezone'])).date();monday=day-timedelta(days=day.weekday())
- daily_used=sum(dt(x['created']).astimezone(ZoneInfo(c['timezone'])).date()==day for x in effects)
- weekly_used=sum(monday<=dt(x['created']).astimezone(ZoneInfo(c['timezone'])).date()<=day for x in effects)
+ daily_used=sum(dt(str(x['created'])).astimezone(ZoneInfo(c['timezone'])).date()==day for x in effects)
+ weekly_used=sum(monday<=dt(str(x['created'])).astimezone(ZoneInfo(c['timezone'])).date()<=day for x in effects)
  days={}
  for x in effects:
-  created=dt(x['created']);d=created.astimezone(ZoneInfo(c['timezone'])).date()
-  if created.astimezone(ZoneInfo(limits['timezone'])).date().isoformat()>end and d<day and d.weekday()<5:
-   days[d]=days.get(d,0)+1
+  created=dt(str(x['created']));d=created.astimezone(ZoneInfo(c['timezone'])).date()
+  if created.astimezone(ZoneInfo(limits['timezone'])).date().isoformat()>end and d<day and d.weekday()<5:days[d]=days.get(d,0)+1
  healthy=sorted(d.isoformat() for d,n in days.items() if n>=r['minimumVerifiedEffectsPerHealthyDay'])
- adverse=db.execute("SELECT count(*) FROM replies WHERE kind IN ('bounce','complaint')").fetchone()[0]
+ adverse=sum(1 for x in db.list_items('reply') if x.get('kind') in ('bounce','complaint'))
  steady=len(healthy)>=r['healthyCompletedBusinessDays'] and not adverse
- info.update(phase='steady_30' if steady else 'initial_20',reason='verified_predecessor_expiry',
-  dailyCap=r['steadyDailyMax'] if steady else r['dailyMax'],
-  weeklyCap=r['steadyWeeklyMax'] if steady else r['weeklyMax'],
-  laneDailyMax=r['steadyLaneDailyMax'] if steady else r['laneDailyMax'],
-  dailyUsed=daily_used,weeklyUsed=weekly_used,healthyCompletedDays=healthy,
-  adverseSignalsPreserved=adverse,countsRepliesAndFollowups=True)
+ info.update(phase='steady_30' if steady else 'initial_20',reason='verified_predecessor_expiry',dailyCap=r['steadyDailyMax'] if steady else r['dailyMax'],weeklyCap=r['steadyWeeklyMax'] if steady else r['weeklyMax'],laneDailyMax=r['steadyLaneDailyMax'] if steady else r['laneDailyMax'],dailyUsed=daily_used,weeklyUsed=weekly_used,healthyCompletedDays=healthy,adverseSignalsPreserved=adverse,countsRepliesAndFollowups=True)
  return info
 
-def lane_capacity(db,lane,t,c):
- effects=db.execute("SELECT * FROM touches WHERE lane=?",(lane,)).fetchall();local=t.astimezone(ZoneInfo('Europe/Paris'));day=local.date();monday=day-timedelta(days=day.weekday())
+def lane_capacity(db: CampaignStateStore, lane, t, c):
+ effects=[x for x in db.list_items('touch') if x.get('lane')==lane];all_replies=[x for x in db.list_items('reply') if x.get('lane')==lane]
+ local=t.astimezone(ZoneInfo('Europe/Paris'));day=local.date();monday=day-timedelta(days=day.weekday())
  learn=learning(db,lane,t,c);matured=sum(x['matured'] for x in learn['variants'].values());qualified=sum(x['qualified'] for x in learn['variants'].values())
- adverse=db.execute("SELECT count(*) n FROM replies WHERE lane=? AND kind IN ('bounce','complaint')",(lane,)).fetchone()['n']
- bounce=db.execute("SELECT max(observed) observed FROM replies WHERE lane=? AND kind='bounce'",(lane,)).fetchone()['observed']
- if db.execute("SELECT 1 FROM replies WHERE lane=? AND kind='complaint'",(lane,)).fetchone():return False,'complaint_pause'
+ adverse=sum(1 for r in all_replies if r.get('kind') in ('bounce','complaint'));bounces=[str(r['observed']) for r in all_replies if r.get('kind')=='bounce' and r.get('observed')]
+ bounce=max(bounces) if bounces else None
+ if any(r.get('kind')=='complaint' for r in all_replies):return False,'complaint_pause'
  if bounce:
-  key='recovery_epoch_'+lane;epoch=db.execute('SELECT value FROM metadata WHERE key=?',(key,)).fetchone()
-  recovered=bool(epoch and json.loads(epoch['value'])['afterBounce']==bounce)
+  key='recovery_epoch_'+lane;epoch=db.get_metadata(key);recovered=bool(epoch and json.loads(epoch)['afterBounce']==bounce)
   if not recovered:
-   eligible=[]
+   eligible=[];touched_em={str(x['email']) for x in db.list_items('touch')};legacy_em={str(x['email']) for x in db.list_items('legacy')}
    if (t-dt(bounce)).total_seconds()>=c['autoRecovery']['cooldownDays']*86400:
-    for row in db.execute('SELECT * FROM candidates WHERE lane=? AND proof IS NOT NULL AND email NOT IN(SELECT email FROM touches) AND email NOT IN(SELECT email FROM legacy)',(lane,)):
-     proof=json.loads(row['proof'])
-     if proof.get('ok') and proof.get('smtpVerified') is True and dt(proof['checkedAt'])>dt(bounce) and 0<=(t-dt(proof['checkedAt'])).total_seconds()<7*86400 and row['email'] not in suppressed() and not delivery_blocker(json.loads(row['payload']),t):
-      eligible.append(row['email'])
+    for row in db.list_items('candidate'):
+     em=str(row['email'])
+     if row.get('lane')!=lane or not row.get('proof') or em in touched_em or em in legacy_em:continue
+     proof=json.loads(str(row['proof']))
+     if proof.get('ok') and proof.get('smtpVerified') is True and dt(proof['checkedAt'])>dt(bounce) and 0<=(t-dt(proof['checkedAt'])).total_seconds()<7*86400 and em not in suppressed() and not delivery_blocker(json.loads(str(row['payload'])),t):eligible.append(em)
    if len(eligible)<c['autoRecovery']['minimumFreshSmtpContacts']:return False,'new_cohort_bounce_pause_awaiting_independent_smtp_proofs'
-   db.execute('INSERT OR REPLACE INTO metadata VALUES(?,?)',(key,json.dumps({'activatedAt':stamp(t),'afterBounce':bounce,'freshContactHashes':[digest(e) for e in eligible],'historicalMetricsPreserved':True})));db.commit()
-   recovered=True
+   db.set_metadata(key,json.dumps({'activatedAt':stamp(t),'afterBounce':bounce,'freshContactHashes':[digest(e) for e in eligible],'historicalMetricsPreserved':True}));recovered=True
   if recovered:
-   # Keep the new recovery canary at one/day; allow only independently verified SMTP contacts.
-   for row in db.execute('SELECT email,proof FROM candidates WHERE lane=? AND proof IS NOT NULL',(lane,)):
-    proof=json.loads(row['proof'])
+   for row in db.list_items('candidate'):
+    if row.get('lane')!=lane or not row.get('proof'):continue
+    proof=json.loads(str(row['proof']))
     if proof.get('smtpVerified') is not True and proof.get('ok'):
      proof['ok']=False;proof['reason']='recovery_requires_independent_smtp_proof'
-     db.execute('UPDATE candidates SET proof=?,reason=? WHERE email=?',(json.dumps(proof),proof['reason'],row['email']))
-   db.commit()
+     db.put_item('candidate',email_sha256(str(row['email'])),{**row,'proof':json.dumps(proof),'reason':proof['reason']},state=str(proof['reason']),campaign=IDS[lane],recipient_email=str(row['email']))
  ramp=portfolio_ramp(db,t,c)
  if ramp['phase']=='blocked':return False,ramp['reason']
  active=ramp['phase'] in ['initial_20','steady_30']
  daily=ramp['laneDailyMax'][lane] if active and not adverse else c['lanes'][lane]['dailyMax'] if matured>=10 and qualified>=1 and not adverse else c['canaryDailyMax']
  weekly=(ramp['laneDailyMax'][lane]*5) if active else c['lanes'][lane]['weeklyMax']
- nday=sum(dt(x['created']).astimezone(ZoneInfo('Europe/Paris')).date()==day for x in effects)
- nweek=sum(dt(x['created']).astimezone(ZoneInfo('Europe/Paris')).date()>=monday for x in effects)
+ nday=sum(dt(str(x['created'])).astimezone(ZoneInfo('Europe/Paris')).date()==day for x in effects);nweek=sum(dt(str(x['created'])).astimezone(ZoneInfo('Europe/Paris')).date()>=monday for x in effects)
  portfolio_ok=not active or (ramp['dailyUsed']<ramp['dailyCap'] and ramp['weeklyUsed']<ramp['weeklyCap'])
  return nday<daily and nweek<weekly and portfolio_ok,{'dailyCap':daily,'dailyUsed':nday,'weeklyCap':weekly,'weeklyUsed':nweek,'historicalMetricsReset':False,'portfolioRamp':ramp}
-def audience_counts(db,lane,t,c):
- rows=db.execute('SELECT * FROM candidates WHERE lane=?',(lane,)).fetchall()
- legacy={r['email'] for r in db.execute('SELECT email FROM legacy')}
+def audience_counts(db: CampaignStateStore, lane, t, c):
+ all_cands=db.list_items('candidate');rows=[x for x in all_cands if x.get('lane')==lane]
+ legacy={str(r['email']) for r in db.list_items('legacy')}
  blocked=suppressed();qualified=[]
  for r in rows:
-  if r['email'] in legacy or r['email'] in blocked or not r['proof']:continue
-  proof=json.loads(r['proof'])
+  if r['email'] in legacy or r['email'] in blocked or not r.get('proof'):continue
+  proof=json.loads(str(r['proof']))
   if proof.get('ok') is True and proof.get('checkedAt') and 0<=(t-dt(proof['checkedAt'])).total_seconds()<c['proofMaxAgeDays']*86400:qualified.append(r)
- contacted={r['email'] for r in db.execute('SELECT email FROM touches')}
- touched_accounts={r['account'] for r in db.execute('SELECT c.account FROM candidates c JOIN touches t ON c.email=t.email')}
+ all_touches=db.list_items('touch')
+ contacted={str(r['email']) for r in all_touches}
+ cands_by_email={str(x['email']):x for x in all_cands}
+ touched_accounts={str(cands_by_email[str(r['email'])]['account']) for r in all_touches if str(r['email']) in cands_by_email}
  return {'reserve':len(rows),'qualified':len(qualified),'readyForInitial':sum(r['email'] not in contacted and r['account'] not in touched_accounts for r in qualified),
   'historicalContactsExcluded':len(legacy),'laneHistoricalReserveExcluded':sum(r['email'] in legacy for r in rows)}
-def run(lane,apply=False,research_only=False,root=ROOT,c=None,gateway=None,t=None,research_batch=2,maintain=False):
+def run(lane,apply=False,research_only=False,root=ROOT,c=None,gateway=None,t=None,research_batch=2,maintain=False,*,store=None,sovereign_client=None):
  assert lane in LANES;report_id=IDS[lane]+('-maintenance' if maintain else '');c=c or contract();t=t or now();root.mkdir(parents=True,exist_ok=True)
+ sov=None if allow_legacy_gmail_read() else default_sovereign_client(sovereign_client)
  with (root/'campaign.lock').open('a') as lock:
-  fcntl.flock(lock,fcntl.LOCK_EX);db=db_open(root)
+  fcntl.flock(lock,fcntl.LOCK_EX);db=db_open(root,store=store)
   try:
    q=continuity.policy()
    if q:assert q['authorization']['campaignScopeSha256']==c['authorization']['scopeSha256'],'queue_campaign_scope_changed'
@@ -652,20 +700,19 @@ def run(lane,apply=False,research_only=False,root=ROOT,c=None,gateway=None,t=Non
    historical_audit={}
    if maintain and q:
     gateway=gateway or Gateway()
-    historical_audit=continuity.audit_historical(db,gateway,lane,t,suppressed(),business_days,q,observe_historical_negative)
+    historical_audit=continuity.audit_historical(db,gateway,lane,t,suppressed(),business_days,q,observe_historical_negative,sovereign_client=sov)
    research_result=research(db,t,research_batch,lane) if research_batch else {}
    counts=audience_counts(db,lane,t,c)
    status='outside_business_window';sent=0;reply_count=0
    if research_only or maintain:
     if maintain:
-     gateway=gateway or Gateway();recover_pending(db,gateway);reply_count=reply_scan(db,gateway,lane,t)
-    key='registry_last_day_'+lane;prior=db.execute('SELECT value FROM metadata WHERE key=?',(key,)).fetchone()
+     gateway=gateway or Gateway();recover_pending(db,gateway,sovereign_client=sov);reply_count=reply_scan(db,gateway,lane,t,sovereign_client=sov)
+    key='registry_last_day_'+lane;prior=db.get_metadata(key)
     added=0
     coverage=continuity.coverage(db,lane,t,c,counts,q)
     refill=continuity.refill_allowed(db,lane,t,coverage['refillRequired'],q) if q else False
-    if lane!='presse' and (refill if q else (not prior or prior['value']!=t.date().isoformat())):
-     # Record a daily attempt before the free public API request; failures back off.
-     db.execute('INSERT OR REPLACE INTO metadata VALUES(?,?)',(key,t.date().isoformat()));db.commit()
+    if lane!='presse' and (refill if q else (not prior or prior!=t.date().isoformat())):
+     db.set_metadata(key,t.date().isoformat())
      try:added=reserve_national(db,t,lane)
      except Exception:research_result['national_registry_unavailable_backoff']=1
     discovered=(discover_company(db,t,lane=lane,retry_hours=q['discoveryRetryHours']) if q else discover_company(db,t)) if lane!='presse' else {'checked':0,'addedContacts':0}
@@ -673,55 +720,55 @@ def run(lane,apply=False,research_only=False,root=ROOT,c=None,gateway=None,t=Non
     counts=audience_counts(db,lane,t,c)
     status='maintenance_no_send';counts['nationalCompanyReservesAdded']=added;counts['publicContactsDiscovered']=discovered['addedContacts']
    elif in_window(t,c) and apply:
-    gateway=gateway or Gateway();recover_pending(db,gateway);reply_count=reply_scan(db,gateway,lane,t)
+    gateway=gateway or Gateway();recover_pending(db,gateway,sovereign_client=sov);reply_count=reply_scan(db,gateway,lane,t,sovereign_client=sov)
     capacity,cap=lane_capacity(db,lane,t,c);row,step,learn=next_item(db,lane,t,c)
     status='lane_cap_reached' if not capacity else 'awaiting_qualified_contact' if not row else 'prepared'
     if capacity and row:
-     item=json.loads(row['payload']);item['campaignId']=IDS[lane]
+     item=json.loads(str(row['payload']));item['campaignId']=IDS[lane]
      sender,version=sender_pilot.plan(db,row,step,c,t,cap)
      if not sender:raise RuntimeError('sender_capacity_changed')
      item['_sender']=sender;item['_sender_strategy_version']=version
      learn=learning(db,lane,t,c,sender,version) if c.get('senderPilot') else learn
-     v=choose_variant(row['email'],learn)
-     parent_row=db.execute("SELECT * FROM touches WHERE email=? AND step='initial' AND state='verified'",(row['email'],)).fetchone()
-     historical_parent=continuity.historical_parent(db,row['email']) if q and parent_row is None and step!='initial' else None
+     v=choose_variant(str(row['email']),learn)
+     parent_row=next((x for x in db.list_items('touch') if x.get('email')==row['email'] and x.get('step')=='initial' and x.get('state')=='verified'),None)
+     historical_parent=continuity.historical_parent(db,str(row['email'])) if q and parent_row is None and step!='initial' else None
      if historical_parent:parent_row={'gmail_id':historical_parent['message_id'],'subject':historical_parent['subject'],'thread':historical_parent['thread']}
-     parent=gateway.get(parent_row['gmail_id']) if parent_row and step!='initial' else None
+     parent=(find_gmail_artifact_by_id(sov,str(parent_row['gmail_id'])) if sov is not None else gateway.get(str(parent_row['gmail_id']))) if parent_row and step!='initial' else None
      if parent:
       from outbound_sender_guard import verify as verify_parent
       if historical_parent:
        verified=continuity.validate_parent(parent,historical_parent)
-       if step=='followup' and not continuity.no_other_relationship(gateway,historical_parent,observe_historical_negative):continuity.hold(db,historical_parent,'historical_reply_or_later_touch_before_send')
-      else:verified,checks=verify_parent(parent,parent_row['raw'],parent_row['thread'])
+       if step=='followup' and not continuity.no_other_relationship(gateway,historical_parent,observe_historical_negative,sovereign_client=sov):continuity.hold(db,historical_parent,'historical_reply_or_later_touch_before_send')
+      else:verified,checks=verify_parent(parent,str(parent_row['raw']),parent_row.get('thread'))
       if not verified:
        if historical_parent:continuity.hold(db,historical_parent,'original_conversation_effect_changed')
        raise RuntimeError('original_conversation_effect_changed')
-     if step=='initial' and gateway.search('in:sent to:'+row['email']):
-      append_legacy(db,{'email':row['email'],'status':'prior_contact_found_in_gmail','campaignId':'gmail_history'});db.commit()
-      status='historical_contact_deduplicated'
-      row=None
+     if step=='initial':
+      prior_sent=([m for m in search_gmail_artifacts(sov,str(row['email']),limit=10) if 'SENT' in m.get('labelIds',[])] if sov is not None else gateway.search('in:sent to:'+str(row['email'])))
+      if prior_sent:
+       append_legacy(db,{'email':row['email'],'status':'prior_contact_found_in_gmail','campaignId':'gmail_history'})
+       status='historical_contact_deduplicated';row=None
      if row is None:
-      report={'generatedAt':stamp(now()),'capabilityId':report_id,'ok':True,'status':status,'summary':status,'counts':{**counts,'sentNow':0},'blockingReasons':[],'artifacts':{'state':str(root/'campaign-state.sqlite3')}}
+      report={'generatedAt':stamp(now()),'capabilityId':report_id,'ok':True,'status':status,'summary':status,'counts':{**counts,'sentNow':0},'blockingReasons':[],'artifacts':{'pgTable':'orion.campaign_state_touches'}}
       save(OPS/(report_id+'-last.json'),report);save(root/(lane+('-maintenance' if maintain else '')+'-last.json'),report);return report
-     d=draft(item,v,step,parent_row['subject'] if parent else None)
-     op='rbw-eg-'+hashlib.sha256((row['email']+'|'+step+'|'+c['copyVersion']).encode()).hexdigest()[:32]
+     d=draft(item,v,step,str(parent_row['subject']) if parent else None)
+     op='rbw-eg-'+hashlib.sha256((str(row['email'])+'|'+step+'|'+c['copyVersion']).encode()).hexdigest()[:32]
      raw,expected,sig=gateway.prepare(item,d,op,parent)
      if c.get('senderPilot'):sender_pilot.bind(db,row,sender,version,t)
-     thread=parent_row['thread'] if parent else None
-     # Shared capacity is checked before reservation so a pacing rejection is a no-op.
+     thread=parent_row.get('thread') if parent else None
      from outbound_sender_guard import SenderGuardBlocked
-     db.execute('INSERT INTO touches VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',(op,row['email'],lane,step,v,c['copyVersion'],stamp(now()),'reserved',raw,expected,d['subject'],None,thread,None));db.commit()
+     touch_rec={'operation':op,'email':row['email'],'lane':lane,'step':step,'variant':v,'copy_version':c['copyVersion'],'created':stamp(now()),'state':'reserved','raw':raw,'expected':expected,'subject':d['subject'],'gmail_id':None,'thread':thread,'checks':None}
+     db.put_item('touch',op,touch_rec,state='reserved',campaign=IDS[lane],recipient_email=str(row['email']))
      try:
       result=gateway.send(raw,thread)
       from outbound_sender_guard import verify
       actual=gateway.get(result['id']);ok,checks=verify(actual,raw,thread)
       if not ok:raise RuntimeError('end_user_effect_unverified')
-      db.execute("UPDATE touches SET state='verified',gmail_id=?,thread=?,checks=? WHERE operation=?",(actual['id'],actual['threadId'],json.dumps(checks),op));db.commit()
+      db.put_item('touch',op,{**touch_rec,'state':'verified','gmail_id':actual['id'],'thread':actual['threadId'],'checks':json.dumps(checks)},state='verified',campaign=IDS[lane],recipient_email=str(row['email']))
       status='sent_verified';sent=1
      except SenderGuardBlocked as e:
-      # A proven pre-send cap/interval refusal creates no ambiguous effect.
       if not e.write_attempted:
-       db.execute("DELETE FROM touches WHERE operation=? AND state='reserved'",(op,));db.commit();status=str(e)
+       db.delete_item('touch',op);status=str(e)
       else:raise
    else:cap=lane_capacity(db,lane,t,c)[1]
    report={'generatedAt':stamp(now()),'contractVersion':'robinswood-evergreen-france-v1','capabilityId':report_id,
@@ -729,7 +776,7 @@ def run(lane,apply=False,research_only=False,root=ROOT,c=None,gateway=None,t=Non
     'summary':lane+': '+status+'; sends='+str(sent),'blockingReasons':[] if status not in ['awaiting_qualified_contact'] else ['fresh_primary_qualification_required'],
     'warningReasons':['historical_HDF_bounces_5_of_48_preserved','SENT_is_not_inbox_delivery','recovery_canary_one_per_lane_per_day_preserved'],
     'queueCoverage':continuity.coverage(db,lane,t,c,audience_counts(db,lane,t,c),q),'queuePolicyVersion':q['version'] if q else None,'research':research_result,'learning':learning(db,lane,t,c),'yearRound':True,'endDate':None,
-    'artifacts':{'state':str(root/'campaign-state.sqlite3'),'contract':str(POLICY)},
+    'artifacts':{'pgTable':'orion.campaign_state_touches','contract':str(POLICY)},
     'systemsOfRecord':{'classification':'none','crmWrites':0,'gmailProof':'exact_SENT_message_thread_body_signature'},
     'durability':{'idempotency':'email_step_copy_version_operation','unknownEffect':'pause_and_reconcile_no_retry'},
     'senderSharedCaps':{'daily':40,'weekly':200,'hourly':6,'intervalSeconds':600},'senderPilot':c.get('senderPilot'),'senderPilotDailyUsage':sender_pilot.daily_usage(db,t) if c.get('senderPilot') else None,'authorizationScopeSha256':c['authorization']['scopeSha256'],'laneCapacity':lane_capacity(db,lane,t,c)[1]}
@@ -737,7 +784,8 @@ def run(lane,apply=False,research_only=False,root=ROOT,c=None,gateway=None,t=Non
   except continuity.HistoricalHold as err:
    report={'generatedAt':stamp(now()),'capabilityId':report_id,'ok':True,'status':'historical_followup_held','summary':str(err),'counts':{**counts,'sentNow':0},'blockingReasons':[str(err)],'queuePolicyVersion':q['version'],'queueCoverage':continuity.coverage(db,lane,t,c,audience_counts(db,lane,t,c),q),'authorizationScopeSha256':c['authorization']['scopeSha256']}
    save(OPS/(report_id+'-last.json'),report);save(root/(lane+('-maintenance' if maintain else '')+'-last.json'),report);return report
-  finally:db.close()
+  finally:
+   if store is None:db.close()
 def main():
  ap=argparse.ArgumentParser();ap.add_argument('--lane',choices=LANES,required=True);ap.add_argument('--apply',action='store_true');ap.add_argument('--research-only',action='store_true');ap.add_argument('--maintain',action='store_true');ap.add_argument('--research-batch',type=int,default=2);args=ap.parse_args()
  try:
